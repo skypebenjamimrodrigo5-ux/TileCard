@@ -25,6 +25,7 @@ enum class BuiltInAppId(
     CALL_LOG("builtin:call_log", "Registros de telefone", "calllog", "Histórico de ligações"),
     NOTES("builtin:notes", "Notas", "notes", "Anotações offline instantâneas"),
     GALLERY("builtin:gallery", "Galeria", "gallery", "Suas fotos e pastas"),
+    GAMES("builtin:games", "Jogos", "games", "Seus jogos e mais jogados"),
     SETTINGS("builtin:settings", "Ajustes", "indigo", "Personalizar TileCard"),
     CLOCK("builtin:clock", "Relógio", "cyan", "Hora mundial e foco"),
     CALCULATOR("builtin:calculator", "Calculadora", "amber", "Cálculos rápidos"),
@@ -50,6 +51,28 @@ enum class LauncherBackgroundMode(
     CUSTOM_COLOR("custom_color", "Cor personalizada", "Escolha qualquer cor sólida para a tela inicial")
 }
 
+enum class TileNotificationAnimStyle(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    HIDE_AND_REVEAL("hide_and_reveal", "Esconder e Voltar", "A ficha se esconde e volta virando com a notificação"),
+    NORMAL("normal", "Normal", "Deslize vertical suave clássico"),
+    CARD_DROP("card_drop", "Cartão Suspenso", "Cai suavemente do topo com efeito elástico"),
+    ZOOM_PULSE("zoom_pulse", "Zoom Suave", "Recolhe no centro e reaparece com o alerta")
+}
+
+enum class AppEntryAnimStyle(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    NORMAL("normal", "Normal", "Transição limpa e direta estilo Android"),
+    TURNSTILE("turnstile", "Windows Phone 3D", "Giro lateral em 3D ao entrar e voltar"),
+    CARD_ZOOM("card_zoom", "Zoom do Cartão", "O app cresce suavemente a partir do centro"),
+    SLIDE_HORIZONTAL("slide_horiz", "Deslize Lateral", "Entra deslizando horizontalmente da direita")
+}
+
 data class AppEntry(
     val packageName: String,
     val label: String,
@@ -58,7 +81,14 @@ data class AppEntry(
     val iconBitmap: ImageBitmap? = null,
     val whiteIconBitmap: ImageBitmap? = null,
     val defaultPaletteId: String = "blue",
-    val subtitle: String = ""
+    val subtitle: String = "",
+    val isGame: Boolean = false
+)
+
+data class GamePlayStat(
+    val packageName: String,
+    val playCount: Int = 0,
+    val lastPlayedMillis: Long = 0L
 )
 
 data class TileFolder(
@@ -106,6 +136,8 @@ data class LauncherSettings(
     val showNotificationPreview: Boolean = true,
     val use24HourClock: Boolean = true,
     val flipIntensity: Float = 1f,
+    val tileNotifAnimStyle: TileNotificationAnimStyle = TileNotificationAnimStyle.HIDE_AND_REVEAL,
+    val appEntryAnimStyle: AppEntryAnimStyle = AppEntryAnimStyle.TURNSTILE,
     val weatherCityName: String = "Igarassu",
     val weatherLat: Double = -7.8342,
     val weatherLon: Double = -34.9061

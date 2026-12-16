@@ -62,8 +62,12 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -76,6 +80,7 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
@@ -123,16 +128,17 @@ import com.example.data.CallDirection
 import com.example.data.CallLogItem
 import com.example.data.GalleryPhoto
 import com.example.model.AppEntry
+import com.example.model.AppEntryAnimStyle
 import com.example.model.BuiltInAppId
+import com.example.model.GamePlayStat
 import com.example.model.LauncherIconTheme
 import com.example.model.LauncherSettings
 import com.example.model.LiveNotification
 import com.example.model.PinnedTileConfig
+import com.example.model.TileNotificationAnimStyle
 import com.example.model.WeatherData
 import com.example.model.WeatherUiState
 import com.example.model.resolveTileColors
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.Edit
 import com.example.ui.apps.rememberGalleryImageBitmap
 import com.example.ui.theme.LocalLauncherAccentFont
 import com.example.ui.theme.LocalLauncherDisplayFont
@@ -148,6 +154,7 @@ import com.example.ui.theme.WhatsAppGreenEnd
 import com.example.ui.theme.WhatsAppGreenStart
 import com.example.ui.viewmodel.BatteryStatus
 import com.example.ui.viewmodel.SystemMetrics
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -161,6 +168,7 @@ fun builtInIconFor(id: BuiltInAppId?): ImageVector = when (id) {
     BuiltInAppId.CALL_LOG -> Icons.Rounded.Call
     BuiltInAppId.NOTES -> Icons.Rounded.EditNote
     BuiltInAppId.GALLERY -> Icons.Rounded.PhotoLibrary
+    BuiltInAppId.GAMES -> Icons.Rounded.SportsEsports
     BuiltInAppId.SETTINGS -> Icons.Rounded.Settings
     BuiltInAppId.CLOCK -> Icons.Rounded.AccessTime
     BuiltInAppId.CALCULATOR -> Icons.Rounded.Calculate
@@ -181,6 +189,9 @@ fun LiveTileCard(
     batteryPercent: Int,
     recentCalls: List<CallLogItem> = emptyList(),
     galleryPhotos: List<GalleryPhoto> = emptyList(),
+    topGame: AppEntry? = null,
+    topGamePlays: Int = 0,
+    totalGamesCount: Int = 0,
     columnIndex: Int,
     totalColumns: Int,
     onTapOpenApp: () -> Unit,
@@ -200,6 +211,8 @@ fun LiveTileCard(
 
     val pressScale by animateFloatAsState(
         targetValue = when {
+            isLaunching && settings.appEntryAnimStyle == AppEntryAnimStyle.CARD_ZOOM -> 1.08f
+            isLaunching && settings.appEntryAnimStyle == AppEntryAnimStyle.NORMAL -> 1f
             isLaunching -> 1.04f
             isPressed -> 0.96f
             else -> 1f
@@ -208,8 +221,11 @@ fun LiveTileCard(
         label = "press_scale"
     )
     val animatedTilt by animateFloatAsState(
-        targetValue = if (isLaunching) -16f * settings.flipIntensity
-        else (dragOffset / 6f).coerceIn(-36f, 36f) * settings.flipIntensity,
+        targetValue = if (isLaunching && settings.appEntryAnimStyle == AppEntryAnimStyle.TURNSTILE) {
+            -16f * settings.flipIntensity
+        } else {
+            (dragOffset / 6f).coerceIn(-36f, 36f) * settings.flipIntensity
+        },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "tile_tilt"
     )
@@ -287,11 +303,15 @@ fun LiveTileCard(
         when (app.builtInId) {
             BuiltInAppId.WEATHER -> WeatherLiveTileContent(
                 weatherState = weatherState,
+                animStyle = settings.tileNotifAnimStyle,
+                flipIntensity = settings.flipIntensity,
                 staggerDelayMs = columnIndex * 650L
             )
             BuiltInAppId.MUSIC -> MusicLiveTileContent(
                 musicState = musicState,
                 showLabels = settings.showTileLabels,
+                animStyle = settings.tileNotifAnimStyle,
+                flipIntensity = settings.flipIntensity,
                 staggerDelayMs = columnIndex * 650L
             )
             else -> DefaultLiveTileContent(
@@ -303,10 +323,15 @@ fun LiveTileCard(
                 showLabels = settings.showTileLabels,
                 watermarkOnLeft = columnIndex % 2 == 0,
                 staggerDelayMs = columnIndex * 650L,
+                animStyle = settings.tileNotifAnimStyle,
+                flipIntensity = settings.flipIntensity,
                 clockText = clockText,
                 batteryPercent = batteryPercent,
                 latestCall = recentCalls.firstOrNull(),
-                latestPhoto = galleryPhotos.firstOrNull()
+                latestPhoto = galleryPhotos.firstOrNull(),
+                topGame = topGame,
+                topGamePlays = topGamePlays,
+                totalGamesCount = totalGamesCount
             )
         }
     }
@@ -316,6 +341,8 @@ fun LiveTileCard(
 private fun MusicLiveTileContent(
     musicState: MusicPlayerState,
     showLabels: Boolean,
+    animStyle: TileNotificationAnimStyle,
+    flipIntensity: Float,
     staggerDelayMs: Long = 0L
 ) {
     val accentFont = LocalLauncherAccentFont.current
@@ -331,23 +358,20 @@ private fun MusicLiveTileContent(
     var showInfoFace by remember { mutableStateOf(true) }
     LaunchedEffect(playing, activeTitle) {
         showInfoFace = true
-        kotlinx.coroutines.delay(4500L + staggerDelayMs)
+        delay(4500L + staggerDelayMs)
         while (true) {
             showInfoFace = !showInfoFace
-            kotlinx.coroutines.delay(4500L)
+            delay(4500L)
         }
     }
 
-    AnimatedContent(
+    TileFaceFlipTransition(
         targetState = showInfoFace,
-        transitionSpec = {
-            (slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(320))) togetherWith
-                (slideOutVertically(tween(420, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(260)))
-        },
+        animStyle = animStyle,
+        flipIntensity = flipIntensity,
         modifier = Modifier
             .fillMaxSize()
-            .padding(14.dp),
-        label = "music_live_tile_cycle"
+            .padding(14.dp)
     ) { infoFace ->
         Box(modifier = Modifier.fillMaxSize()) {
             if (infoFace) {
@@ -429,10 +453,15 @@ private fun DefaultLiveTileContent(
     showLabels: Boolean,
     watermarkOnLeft: Boolean,
     staggerDelayMs: Long,
+    animStyle: TileNotificationAnimStyle,
+    flipIntensity: Float,
     clockText: String,
     batteryPercent: Int,
     latestCall: CallLogItem? = null,
-    latestPhoto: GalleryPhoto? = null
+    latestPhoto: GalleryPhoto? = null,
+    topGame: AppEntry? = null,
+    topGamePlays: Int = 0,
+    totalGamesCount: Int = 0
 ) {
     val accentFont = LocalLauncherAccentFont.current
     val displayFont = LocalLauncherDisplayFont.current
@@ -442,7 +471,8 @@ private fun DefaultLiveTileContent(
         app.builtInId == BuiltInAppId.CLOCK ||
             app.builtInId == BuiltInAppId.SYSTEM ||
             (app.builtInId == BuiltInAppId.CALL_LOG && latestCall != null) ||
-            (app.builtInId == BuiltInAppId.GALLERY && latestPhoto != null)
+            (app.builtInId == BuiltInAppId.GALLERY && latestPhoto != null) ||
+            (app.builtInId == BuiltInAppId.GAMES && topGame != null)
         )
 
     // Windows Phone Live Tile cycle: show live info / notification for ~4.5s, flip to normal icon for ~4.5s, repeat!
@@ -479,38 +509,16 @@ private fun DefaultLiveTileContent(
     }
     val liveFaceKey: Any = activeNotif ?: if (showNotifFace && isLiveBuiltInTicker) "live_builtin" else "icon_face"
 
-    val useTopCounterFace = showWatermark && notifCount > 0 && liveFaceKey == "icon_face"
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(if (liveFaceKey == "live_builtin" && app.builtInId == BuiltInAppId.GALLERY && latestPhoto != null) 0.dp else 14.dp)
     ) {
-        if (showWatermark && notifCount > 0 && !useTopCounterFace) {
-            Text(
-                text = notifCount.toString(),
-                fontFamily = displayFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 112.sp,
-                lineHeight = 112.sp,
-                color = Color.White.copy(alpha = 0.22f),
-                modifier = Modifier
-                    .align(if (watermarkOnLeft) Alignment.CenterStart else Alignment.CenterEnd)
-                    .offset(
-                        x = if (watermarkOnLeft) (-4).dp else 6.dp,
-                        y = (-6).dp
-                    )
-            )
-        }
-
-        AnimatedContent(
+        TileFaceFlipTransition(
             targetState = liveFaceKey,
-            transitionSpec = {
-                (slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(320))) togetherWith
-                    (slideOutVertically(tween(420, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(260)))
-            },
-            modifier = Modifier.fillMaxSize(),
-            label = "live_tile_cycle_${app.packageName}"
+            animStyle = animStyle,
+            flipIntensity = flipIntensity,
+            modifier = Modifier.fillMaxSize()
         ) { faceState ->
             Box(modifier = Modifier.fillMaxSize()) {
                 if (faceState is LiveNotification) {
@@ -613,6 +621,31 @@ private fun DefaultLiveTileContent(
                                 color = Color.White.copy(alpha = 0.88f)
                             )
                         }
+                    } else if (app.builtInId == BuiltInAppId.GAMES && topGame != null) {
+                        Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                            TileAppVisual(app = topGame, sizeDp = 36, useWhiteIcons = useWhiteIcons)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (topGamePlays > 0) "mais jogado • ${topGamePlays}x" else "$totalGamesCount jogos",
+                                fontFamily = accentFont,
+                                fontSize = 10.sp,
+                                color = Color.White.copy(alpha = 0.82f)
+                            )
+                            Text(
+                                text = topGame.label,
+                                fontFamily = displayFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     } else {
                         Box(modifier = Modifier.align(Alignment.TopEnd)) {
                             TileAppVisual(app = app, sizeDp = 34, useWhiteIcons = useWhiteIcons)
@@ -646,36 +679,30 @@ private fun DefaultLiveTileContent(
                         }
                     }
                 } else {
-                    if (showWatermark && notifCount > 0) {
-                        // Top watermark number + bottom centered app logo matching user's custom design
-                        Text(
-                            text = notifCount.toString(),
-                            fontFamily = displayFont,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = if (showLabels) 52.sp else 62.sp,
-                            lineHeight = if (showLabels) 52.sp else 62.sp,
-                            color = Color.White.copy(alpha = 0.28f),
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .offset(y = (-6).dp)
+                    // Normal centered icon + clean corner counter badge that never overlaps the icon
+                    Box(modifier = Modifier.align(Alignment.Center)) {
+                        TileAppVisual(
+                            app = app,
+                            sizeDp = if (showLabels) 60 else 68,
+                            useWhiteIcons = useWhiteIcons
                         )
+                    }
+
+                    if (showWatermark && notifCount > 0) {
                         Box(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = if (showLabels) 24.dp else 2.dp)
+                                .align(Alignment.TopEnd)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color.White.copy(alpha = 0.24f))
+                                .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
-                            TileAppVisual(
-                                app = app,
-                                sizeDp = if (showLabels) 46 else 56,
-                                useWhiteIcons = useWhiteIcons
-                            )
-                        }
-                    } else {
-                        Box(modifier = Modifier.align(Alignment.Center)) {
-                            TileAppVisual(
-                                app = app,
-                                sizeDp = if (showLabels) 60 else 68,
-                                useWhiteIcons = useWhiteIcons
+                            Text(
+                                text = notifCount.toString(),
+                                fontFamily = accentFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = Color.White
                             )
                         }
                     }
@@ -689,6 +716,7 @@ private fun DefaultLiveTileContent(
                             BuiltInAppId.CALL_LOG -> "ligações"
                             BuiltInAppId.NOTES -> "notas"
                             BuiltInAppId.GALLERY -> "galeria"
+                            BuiltInAppId.GAMES -> "jogos"
                             else -> app.label
                         }
 
@@ -743,6 +771,8 @@ fun TileAppVisual(
 @Composable
 private fun WeatherLiveTileContent(
     weatherState: WeatherUiState,
+    animStyle: TileNotificationAnimStyle,
+    flipIntensity: Float,
     staggerDelayMs: Long = 0L
 ) {
     val displayFont = LocalLauncherDisplayFont.current
@@ -762,23 +792,20 @@ private fun WeatherLiveTileContent(
             return@LaunchedEffect
         }
         showDetailsFace = false
-        kotlinx.coroutines.delay(4500L + staggerDelayMs)
+        delay(4500L + staggerDelayMs)
         while (true) {
             showDetailsFace = !showDetailsFace
-            kotlinx.coroutines.delay(4500L)
+            delay(4500L)
         }
     }
 
-    AnimatedContent(
+    TileFaceFlipTransition(
         targetState = showDetailsFace && data != null,
-        transitionSpec = {
-            (slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(320))) togetherWith
-                (slideOutVertically(tween(420, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(260)))
-        },
+        animStyle = animStyle,
+        flipIntensity = flipIntensity,
         modifier = Modifier
             .fillMaxSize()
-            .padding(14.dp),
-        label = "weather_live_tile_cycle"
+            .padding(14.dp)
     ) { details ->
         Box(modifier = Modifier.fillMaxSize()) {
             if (!details || data == null) {
@@ -849,6 +876,118 @@ private fun WeatherLiveTileContent(
 }
 
 @Composable
+fun <T> TileFaceFlipTransition(
+    targetState: T,
+    animStyle: TileNotificationAnimStyle,
+    flipIntensity: Float,
+    modifier: Modifier = Modifier,
+    content: @Composable (T) -> Unit
+) {
+    when (animStyle) {
+        TileNotificationAnimStyle.NORMAL -> {
+            AnimatedContent(
+                targetState = targetState,
+                transitionSpec = {
+                    (slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(320))) togetherWith
+                        (slideOutVertically(tween(420, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(260)))
+                },
+                modifier = modifier,
+                label = "tile_face_normal"
+            ) { state ->
+                content(state)
+            }
+        }
+        TileNotificationAnimStyle.CARD_DROP -> {
+            AnimatedContent(
+                targetState = targetState,
+                transitionSpec = {
+                    (slideInVertically(
+                        spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)
+                    ) { -it } + fadeIn(tween(280))) togetherWith
+                        (slideOutVertically(tween(300, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(220)))
+                },
+                modifier = modifier,
+                label = "tile_face_drop"
+            ) { state ->
+                content(state)
+            }
+        }
+        TileNotificationAnimStyle.HIDE_AND_REVEAL -> {
+            var displayedState by remember { mutableStateOf(targetState) }
+            var isEntering by remember { mutableStateOf(false) }
+            val phaseProgress = remember { Animatable(0f) }
+            val density = LocalDensity.current
+
+            LaunchedEffect(targetState) {
+                if (displayedState == targetState && phaseProgress.value == 0f) return@LaunchedEffect
+                // 1) Ficha se esconde completamente
+                isEntering = false
+                phaseProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                )
+                // 2) Breve pausa escondida e troca o conteúdo para a notificação/ícone
+                delay(85L)
+                displayedState = targetState
+                // 3) Ficha volta revelando a notificação
+                isEntering = true
+                phaseProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
+                )
+            }
+
+            val p = phaseProgress.value
+            val rotAngle = if (isEntering) -88f * p * flipIntensity else 88f * p * flipIntensity
+            Box(
+                modifier = modifier.graphicsLayer {
+                    rotationX = rotAngle
+                    scaleX = 1f - 0.14f * p
+                    scaleY = 1f - 0.22f * p
+                    alpha = (1f - p * 1.15f).coerceIn(0f, 1f)
+                    cameraDistance = 14f * density.density
+                }
+            ) {
+                content(displayedState)
+            }
+        }
+        TileNotificationAnimStyle.ZOOM_PULSE -> {
+            var displayedState by remember { mutableStateOf(targetState) }
+            val phaseProgress = remember { Animatable(0f) }
+
+            LaunchedEffect(targetState) {
+                if (displayedState == targetState && phaseProgress.value == 0f) return@LaunchedEffect
+                phaseProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
+                )
+                delay(65L)
+                displayedState = targetState
+                phaseProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
+
+            val p = phaseProgress.value
+            Box(
+                modifier = modifier.graphicsLayer {
+                    val s = (1f - 0.44f * p).coerceIn(0.45f, 1.05f)
+                    scaleX = s
+                    scaleY = s
+                    alpha = (1f - p * 1.15f).coerceIn(0f, 1f)
+                }
+            ) {
+                content(displayedState)
+            }
+        }
+    }
+}
+
+@Composable
 fun SunAndCloudArt(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
@@ -895,6 +1034,9 @@ fun CenteredExpandedLiveCardOverlay(
     recentCalls: List<CallLogItem>,
     hasCallLogPermission: Boolean,
     galleryPhotos: List<GalleryPhoto>,
+    gameApps: List<AppEntry> = emptyList(),
+    appLaunchStats: Map<String, GamePlayStat> = emptyMap(),
+    onLaunchGameApp: (AppEntry) -> Unit = {},
     hasNotificationAccess: Boolean,
     initialDirection: Float,
     flipIntensity: Float,
@@ -1068,6 +1210,14 @@ fun CenteredExpandedLiveCardOverlay(
                         onClose = { triggerSmoothReturn() },
                         onOpenGallery = onDoubleTapOpenApp
                     )
+                    BuiltInAppId.GAMES -> ExpandedGamesCardBody(
+                        games = gameApps,
+                        stats = appLaunchStats,
+                        useWhiteIcons = useWhiteIcons,
+                        onLaunchGame = onLaunchGameApp,
+                        onOpenGamesHub = onDoubleTapOpenApp,
+                        onClose = { triggerSmoothReturn() }
+                    )
                     BuiltInAppId.CALCULATOR -> ExpandedCalculatorCardBody(
                         onClose = { triggerSmoothReturn() },
                         onOpenCalc = onDoubleTapOpenApp
@@ -1222,6 +1372,7 @@ fun CenteredExpandedLiveCardOverlay(
                         BuiltInAppId.MUSIC -> "controle rápido de músicas."
                         BuiltInAppId.SYSTEM -> "memória, bateria e armazenamento."
                         BuiltInAppId.GALLERY -> "resumo rápido da sua galeria."
+                        BuiltInAppId.GAMES -> "seus jogos e mais jogados."
                         BuiltInAppId.NOTES -> "suas anotações offline."
                         BuiltInAppId.WEATHER -> "previsão do tempo em tempo real."
                         else -> "cartão rápido de ${app.label.lowercase()}."
@@ -2089,6 +2240,101 @@ private fun ExpandedGalleryCardBody(
 }
 
 @Composable
+private fun ExpandedGamesCardBody(
+    games: List<AppEntry>,
+    stats: Map<String, GamePlayStat>,
+    useWhiteIcons: Boolean,
+    onLaunchGame: (AppEntry) -> Unit,
+    onOpenGamesHub: () -> Unit,
+    onClose: () -> Unit
+) {
+    val accentFont = LocalLauncherAccentFont.current
+    val displayFont = LocalLauncherDisplayFont.current
+    val topGames = remember(games, stats) {
+        games.sortedByDescending { stats[it.packageName]?.playCount ?: 0 }.take(3)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "jogos",
+                fontFamily = accentFont,
+                fontSize = 34.sp,
+                color = Color.White,
+                letterSpacing = (-1).sp
+            )
+            IconButton(onClick = onClose, modifier = Modifier.testTag("close_expanded_card_button")) {
+                Icon(Icons.Rounded.Close, contentDescription = "Fechar cartão", tint = Color.White.copy(alpha = 0.85f))
+            }
+        }
+
+        if (topGames.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.24f))
+                    .padding(16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Nenhum jogo adicionado ainda",
+                        fontFamily = displayFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = Color.White
+                    )
+                    Button(
+                        onClick = onOpenGamesHub,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                    ) {
+                        Text("Abrir Jogos", fontFamily = accentFont, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            }
+        } else {
+            topGames.forEach { game ->
+                val plays = stats[game.packageName]?.playCount ?: 0
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.24f))
+                        .clickable { onLaunchGame(game) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TileAppVisual(app = game, sizeDp = 34, useWhiteIcons = useWhiteIcons)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = game.label,
+                            fontFamily = displayFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (plays > 0) "${plays}x jogado" else "Toque para abrir",
+                            fontFamily = accentFont,
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.8f)
+                        )
+                    }
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = "Jogar", tint = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExpandedCalculatorCardBody(
     onClose: () -> Unit,
     onOpenCalc: () -> Unit
@@ -2342,7 +2588,9 @@ fun TileCustomizationDialog(
     onMoveLater: () -> Unit,
     onUnpin: () -> Unit,
     onEditFolderApps: (() -> Unit)? = null,
-    onCreateFolderFromHere: (() -> Unit)? = null
+    onCreateFolderFromHere: (() -> Unit)? = null,
+    onOpenAppInfo: (() -> Unit)? = null,
+    onUninstallApp: (() -> Unit)? = null
 ) {
     val activePalette = config.paletteId ?: app.defaultPaletteId
     val accentFont = LocalLauncherAccentFont.current
@@ -2471,6 +2719,40 @@ fun TileCustomizationDialog(
                         Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Criar nova pasta de apps", fontFamily = accentFont, fontSize = 12.sp)
+                    }
+                }
+
+                if (!isFolder && !app.isBuiltIn && (onOpenAppInfo != null || onUninstallApp != null)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onOpenAppInfo != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAppInfo()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Info", fontFamily = accentFont, fontSize = 12.sp)
+                            }
+                        }
+                        if (onUninstallApp != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    onDismiss()
+                                    onUninstallApp()
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Desinstalar", fontFamily = accentFont, fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }

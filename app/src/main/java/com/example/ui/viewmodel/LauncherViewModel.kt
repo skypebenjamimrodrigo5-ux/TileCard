@@ -25,8 +25,10 @@ import com.example.data.InstalledAppsRepository
 import com.example.data.LauncherPreferencesRepository
 import com.example.data.WeatherRepository
 import com.example.model.AppEntry
+import com.example.model.AppEntryAnimStyle
 import com.example.model.BuiltInAppId
 import com.example.model.CitySearchResult
+import com.example.model.GamePlayStat
 import com.example.model.LauncherSettings
 import com.example.model.LiveNotification
 import com.example.model.PinnedTileConfig
@@ -120,6 +122,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         initialValue = emptyList()
     )
 
+    val appLaunchStats: StateFlow<Map<String, GamePlayStat>> = prefsRepo.appLaunchStatsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyMap()
+    )
+
+    val manualGamePackages: StateFlow<Set<String>> = prefsRepo.manualGamePackagesFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptySet()
+    )
+
+    val gameApps: StateFlow<List<AppEntry>> = combine(
+        _allApps,
+        prefsRepo.manualGamePackagesFlow,
+        prefsRepo.excludedGamePackagesFlow
+    ) { apps, manual, excluded ->
+        apps.filter { app ->
+            !app.isBuiltIn && ((app.isGame && !excluded.contains(app.packageName)) || manual.contains(app.packageName))
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     val notifications: StateFlow<List<LiveNotification>> = NotificationStore.notifications
 
     private val _hasNotificationAccess = MutableStateFlow(
@@ -196,9 +224,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private val packageChangeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshInstalledApps()
+        }
+    }
+
     init {
         loadAppsAndDefaults()
         registerBatteryMonitor()
+        registerPackageMonitor()
         startClockTicker()
         observeWeatherLocation()
         refreshCallLogs()
@@ -296,6 +331,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
         val initial = ctx.registerReceiver(batteryReceiver, filter)
         if (initial != null) updateBatteryFromIntent(initial)
+    }
+
+    private fun registerPackageMonitor() {
+        val ctx = getApplication<Application>()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }
+        runCatching { ctx.registerReceiver(packageChangeReceiver, filter) }
     }
 
     private fun updateBatteryFromIntent(intent: Intent) {
@@ -435,13 +481,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (app.isBuiltIn && app.builtInId != null) {
             _activeBuiltInApp.value = app.builtInId
         } else {
+            val animStyle = settings.value.appEntryAnimStyle
             viewModelScope.launch {
                 _launchingPackage.value = app.packageName
-                delay(185L)
-                val launched = appsRepo.launchInstalledApp(app.packageName)
+                if (animStyle != AppEntryAnimStyle.NORMAL) {
+                    delay(185L)
+                }
+                val launched = appsRepo.launchInstalledApp(app.packageName, animStyle)
                 if (launched) {
                     awaitingExternalReturn = true
-                    delay(260L)
+                    delay(if (animStyle == AppEntryAnimStyle.NORMAL) 120L else 260L)
                     _launchingPackage.value = null
                 } else {
                     _launchingPackage.value = null
@@ -724,6 +773,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun addManualGame(packageName: String) {
+        viewModelScope.launch {
+            prefsRepo.addManualGame(packageName)
+            showToast("Adicionado à biblioteca de Jogos!")
+        }
+    }
+
+    fun removeGame(app: AppEntry) {
+        viewModelScope.launch {
+            prefsRepo.removeGamePackage(app.packageName, isSystemDetectedGame = app.isGame)
+            showToast("${app.label} removido de Jogos")
+        }
+    }
+
+    fun openAppInfo(packageName: String) {
+        if (!appsRepo.openAppInfo(packageName)) {
+            showToast("Não foi possível abrir informações do app")
+        }
+    }
+
+    fun uninstallApp(packageName: String) {
+        if (!appsRepo.uninstallApp(packageName)) {
+            showToast("Não foi possível iniciar a desinstalação")
+        }
+    }
+
     fun consumeToast() {
         _toastMessage.value = null
     }
@@ -732,5 +807,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         super.onCleared()
         musicEngine.release()
         runCatching { getApplication<Application>().unregisterReceiver(batteryReceiver) }
+        runCatching { getApplication<Application>().unregisterReceiver(packageChangeReceiver) }
     }
 }

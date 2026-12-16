@@ -13,12 +13,15 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppEntry
+import com.example.model.AppEntryAnimStyle
 import com.example.model.BuiltInAppId
+import com.example.model.GamePlayStat
 import com.example.model.LauncherBackgroundMode
 import com.example.model.LauncherIconTheme
 import com.example.model.LauncherSettings
 import com.example.model.PinnedTileConfig
 import com.example.model.TileFolder
+import com.example.model.TileNotificationAnimStyle
 import com.example.ui.theme.LauncherThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -51,6 +54,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         val SHOW_NOTIF_PREVIEW = booleanPreferencesKey("show_notif_preview")
         val USE_24H_CLOCK = booleanPreferencesKey("use_24h_clock")
         val FLIP_INTENSITY = floatPreferencesKey("flip_intensity")
+        val TILE_NOTIF_ANIM_STYLE = stringPreferencesKey("tile_notif_anim_style")
+        val APP_ENTRY_ANIM_STYLE = stringPreferencesKey("app_entry_anim_style")
         val WEATHER_CITY = stringPreferencesKey("weather_city")
         val WEATHER_LAT = doublePreferencesKey("weather_lat")
         val WEATHER_LON = doublePreferencesKey("weather_lon")
@@ -60,6 +65,10 @@ class LauncherPreferencesRepository(private val context: Context) {
         val MUSIC_PIN_MIGRATED = booleanPreferencesKey("music_pin_migrated")
         val CALL_LOG_PIN_MIGRATED = booleanPreferencesKey("call_log_pin_migrated")
         val NOTES_GALLERY_PIN_MIGRATED = booleanPreferencesKey("notes_gallery_pin_migrated")
+        val GAMES_PIN_MIGRATED = booleanPreferencesKey("games_pin_migrated")
+        val MANUAL_GAMES_RAW = stringPreferencesKey("manual_games_raw")
+        val EXCLUDED_GAMES_RAW = stringPreferencesKey("excluded_games_raw")
+        val GAME_STATS_RAW = stringPreferencesKey("game_stats_raw")
     }
 
     /**
@@ -73,13 +82,19 @@ class LauncherPreferencesRepository(private val context: Context) {
         val customBg = syncPrefs.getLong("custom_bg_color", 0xFF0E0F13L)
         val wallpaperDim = syncPrefs.getFloat("wallpaper_dim", 0.42f)
         val showLabels = syncPrefs.getBoolean("show_tile_labels", true)
+        val notifAnimId = syncPrefs.getString("tile_notif_anim_style", TileNotificationAnimStyle.HIDE_AND_REVEAL.id)
+        val entryAnimId = syncPrefs.getString("app_entry_anim_style", AppEntryAnimStyle.TURNSTILE.id)
         return LauncherSettings(
             hasCompletedOnboarding = onboardingDone,
             themeMode = LauncherThemeMode.entries.firstOrNull { it.id == themeId } ?: LauncherThemeMode.CHARCOAL,
             backgroundMode = LauncherBackgroundMode.entries.firstOrNull { it.id == bgModeId } ?: LauncherBackgroundMode.THEME_DEFAULT,
             customBackgroundColorArgb = customBg,
             wallpaperDimAlpha = wallpaperDim,
-            showTileLabels = showLabels
+            showTileLabels = showLabels,
+            tileNotifAnimStyle = TileNotificationAnimStyle.entries.firstOrNull { it.id == notifAnimId }
+                ?: TileNotificationAnimStyle.HIDE_AND_REVEAL,
+            appEntryAnimStyle = AppEntryAnimStyle.entries.firstOrNull { it.id == entryAnimId }
+                ?: AppEntryAnimStyle.TURNSTILE
         )
     }
 
@@ -107,6 +122,26 @@ class LauncherPreferencesRepository(private val context: Context) {
             ?: emptyList()
     }
 
+    val manualGamePackagesFlow: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[Keys.MANUAL_GAMES_RAW]
+            ?.split("|")
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    val excludedGamePackagesFlow: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[Keys.EXCLUDED_GAMES_RAW]
+            ?.split("|")
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    val appLaunchStatsFlow: Flow<Map<String, GamePlayStat>> = context.launcherDataStore.data.map { prefs ->
+        parseLaunchStats(prefs[Keys.GAME_STATS_RAW].orEmpty())
+    }
+
     suspend fun ensureDefaultPinnedTilesIfEmpty(availableApps: List<AppEntry>) {
         val prefs = context.launcherDataStore.data.first()
         val current = prefs[Keys.PINNED_TILES_RAW]
@@ -114,7 +149,8 @@ class LauncherPreferencesRepository(private val context: Context) {
             val musicMigrated = prefs[Keys.MUSIC_PIN_MIGRATED] ?: false
             val callLogMigrated = prefs[Keys.CALL_LOG_PIN_MIGRATED] ?: false
             val notesGalleryMigrated = prefs[Keys.NOTES_GALLERY_PIN_MIGRATED] ?: false
-            if (!musicMigrated || !callLogMigrated || !notesGalleryMigrated) {
+            val gamesMigrated = prefs[Keys.GAMES_PIN_MIGRATED] ?: false
+            if (!musicMigrated || !callLogMigrated || !notesGalleryMigrated || !gamesMigrated) {
                 val parsed = parsePinnedTiles(current).toMutableList()
                 if (!musicMigrated && parsed.none { it.packageName == BuiltInAppId.MUSIC.packageId }) {
                     parsed.add(
@@ -142,11 +178,18 @@ class LauncherPreferencesRepository(private val context: Context) {
                         )
                     }
                 }
+                if (!gamesMigrated && parsed.none { it.packageName == BuiltInAppId.GAMES.packageId }) {
+                    parsed.add(
+                        (parsed.size - 1).coerceAtLeast(0),
+                        PinnedTileConfig(BuiltInAppId.GAMES.packageId, BuiltInAppId.GAMES.defaultPaletteId, false)
+                    )
+                }
                 savePinnedTiles(parsed)
                 context.launcherDataStore.edit {
                     it[Keys.MUSIC_PIN_MIGRATED] = true
                     it[Keys.CALL_LOG_PIN_MIGRATED] = true
                     it[Keys.NOTES_GALLERY_PIN_MIGRATED] = true
+                    it[Keys.GAMES_PIN_MIGRATED] = true
                 }
             }
             return
@@ -185,6 +228,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             BuiltInAppId.CALL_LOG,
             BuiltInAppId.NOTES,
             BuiltInAppId.GALLERY,
+            BuiltInAppId.GAMES,
             BuiltInAppId.CLOCK,
             BuiltInAppId.CALCULATOR,
             BuiltInAppId.SYSTEM,
@@ -198,6 +242,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             it[Keys.MUSIC_PIN_MIGRATED] = true
             it[Keys.CALL_LOG_PIN_MIGRATED] = true
             it[Keys.NOTES_GALLERY_PIN_MIGRATED] = true
+            it[Keys.GAMES_PIN_MIGRATED] = true
         }
     }
 
@@ -218,6 +263,7 @@ class LauncherPreferencesRepository(private val context: Context) {
     }
 
     suspend fun recordRecentApp(packageName: String) {
+        val now = System.currentTimeMillis()
         context.launcherDataStore.edit { prefs ->
             val current = prefs[Keys.RECENT_APPS_RAW]
                 ?.split("|")
@@ -225,6 +271,41 @@ class LauncherPreferencesRepository(private val context: Context) {
                 ?: emptyList()
             val updated = (listOf(packageName) + current).take(6)
             prefs[Keys.RECENT_APPS_RAW] = updated.joinToString("|")
+
+            val statsMap = parseLaunchStats(prefs[Keys.GAME_STATS_RAW].orEmpty()).toMutableMap()
+            val existing = statsMap[packageName]
+            statsMap[packageName] = GamePlayStat(
+                packageName = packageName,
+                playCount = (existing?.playCount ?: 0) + 1,
+                lastPlayedMillis = now
+            )
+            prefs[Keys.GAME_STATS_RAW] = encodeLaunchStats(statsMap)
+        }
+    }
+
+    suspend fun addManualGame(packageName: String) {
+        context.launcherDataStore.edit { prefs ->
+            val manual = prefs[Keys.MANUAL_GAMES_RAW]?.split("|")?.filter { it.isNotBlank() }?.toMutableSet() ?: mutableSetOf()
+            manual.add(packageName)
+            prefs[Keys.MANUAL_GAMES_RAW] = manual.joinToString("|")
+
+            val excluded = prefs[Keys.EXCLUDED_GAMES_RAW]?.split("|")?.filter { it.isNotBlank() }?.toMutableSet() ?: mutableSetOf()
+            excluded.remove(packageName)
+            prefs[Keys.EXCLUDED_GAMES_RAW] = excluded.joinToString("|")
+        }
+    }
+
+    suspend fun removeGamePackage(packageName: String, isSystemDetectedGame: Boolean) {
+        context.launcherDataStore.edit { prefs ->
+            val manual = prefs[Keys.MANUAL_GAMES_RAW]?.split("|")?.filter { it.isNotBlank() }?.toMutableSet() ?: mutableSetOf()
+            manual.remove(packageName)
+            prefs[Keys.MANUAL_GAMES_RAW] = manual.joinToString("|")
+
+            if (isSystemDetectedGame) {
+                val excluded = prefs[Keys.EXCLUDED_GAMES_RAW]?.split("|")?.filter { it.isNotBlank() }?.toMutableSet() ?: mutableSetOf()
+                excluded.add(packageName)
+                prefs[Keys.EXCLUDED_GAMES_RAW] = excluded.joinToString("|")
+            }
         }
     }
 
@@ -249,6 +330,8 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.SHOW_NOTIF_PREVIEW] = next.showNotificationPreview
             prefs[Keys.USE_24H_CLOCK] = next.use24HourClock
             prefs[Keys.FLIP_INTENSITY] = next.flipIntensity
+            prefs[Keys.TILE_NOTIF_ANIM_STYLE] = next.tileNotifAnimStyle.id
+            prefs[Keys.APP_ENTRY_ANIM_STYLE] = next.appEntryAnimStyle.id
             prefs[Keys.WEATHER_CITY] = next.weatherCityName
             prefs[Keys.WEATHER_LAT] = next.weatherLat
             prefs[Keys.WEATHER_LON] = next.weatherLon
@@ -260,6 +343,8 @@ class LauncherPreferencesRepository(private val context: Context) {
                 .putLong("custom_bg_color", next.customBackgroundColorArgb)
                 .putFloat("wallpaper_dim", next.wallpaperDimAlpha)
                 .putBoolean("show_tile_labels", next.showTileLabels)
+                .putString("tile_notif_anim_style", next.tileNotifAnimStyle.id)
+                .putString("app_entry_anim_style", next.appEntryAnimStyle.id)
                 .apply()
         }
     }
@@ -287,6 +372,10 @@ class LauncherPreferencesRepository(private val context: Context) {
         showNotificationPreview = prefs[Keys.SHOW_NOTIF_PREVIEW] ?: true,
         use24HourClock = prefs[Keys.USE_24H_CLOCK] ?: true,
         flipIntensity = prefs[Keys.FLIP_INTENSITY] ?: 1f,
+        tileNotifAnimStyle = TileNotificationAnimStyle.entries.firstOrNull { it.id == prefs[Keys.TILE_NOTIF_ANIM_STYLE] }
+            ?: TileNotificationAnimStyle.HIDE_AND_REVEAL,
+        appEntryAnimStyle = AppEntryAnimStyle.entries.firstOrNull { it.id == prefs[Keys.APP_ENTRY_ANIM_STYLE] }
+            ?: AppEntryAnimStyle.TURNSTILE,
         weatherCityName = prefs[Keys.WEATHER_CITY] ?: "Igarassu",
         weatherLat = prefs[Keys.WEATHER_LAT] ?: -7.8342,
         weatherLon = prefs[Keys.WEATHER_LON] ?: -34.9061
@@ -317,6 +406,27 @@ class LauncherPreferencesRepository(private val context: Context) {
             val paletteId = parts[2].trim().ifBlank { "orange" }
             val apps = parts[3].split(",").map { it.trim() }.filter { it.isNotBlank() }
             TileFolder(id = id, name = name, paletteId = paletteId, appPackages = apps)
+        }
+    }
+
+    private fun parseLaunchStats(raw: String): Map<String, GamePlayStat> {
+        if (raw.isBlank()) return emptyMap()
+        val result = mutableMapOf<String, GamePlayStat>()
+        raw.lines().forEach { line ->
+            val parts = line.split("|")
+            val pkg = parts.getOrNull(0)?.trim().orEmpty()
+            if (pkg.isNotBlank()) {
+                val count = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                val lastMs = parts.getOrNull(2)?.toLongOrNull() ?: 0L
+                result[pkg] = GamePlayStat(pkg, count, lastMs)
+            }
+        }
+        return result
+    }
+
+    private fun encodeLaunchStats(stats: Map<String, GamePlayStat>): String {
+        return stats.values.joinToString("\n") { s ->
+            "${s.packageName}|${s.playCount}|${s.lastPlayedMillis}"
         }
     }
 }

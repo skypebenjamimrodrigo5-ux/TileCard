@@ -62,9 +62,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.model.AppEntryAnimStyle
 import com.example.model.LauncherBackgroundMode
 import com.example.model.LauncherIconTheme
 import com.example.model.LauncherSettings
+import com.example.model.TileNotificationAnimStyle
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LauncherFontStyle
 import com.example.ui.theme.LauncherThemeMode
@@ -661,7 +663,7 @@ private fun LiveTilesBehaviorCard(
 
         SettingSwitchRow(
             title = "Números marca-d'água",
-            subtitle = "Exibe contadores gigantes (1, 12) com o ícone embaixo",
+            subtitle = "Mostra o contador de notificações no canto do cartão",
             checked = settings.showWatermarkCount,
             onCheckedChange = { v -> onUpdate { it.copy(showWatermarkCount = v) } }
         )
@@ -679,6 +681,90 @@ private fun LiveTilesBehaviorCard(
             checked = settings.use24HourClock,
             onCheckedChange = { v -> onUpdate { it.copy(use24HourClock = v) } }
         )
+
+        Text(
+            text = "animação das notificações no cartão",
+            fontFamily = LocalLauncherAccentFont.current,
+            fontSize = 16.sp,
+            color = Color.White
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TileNotificationAnimStyle.entries.forEach { animOpt ->
+                val selected = settings.tileNotifAnimStyle == animOpt
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.14f))
+                        .clickable { onUpdate { it.copy(tileNotifAnimStyle = animOpt) } }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("notif_anim_option_${animOpt.id}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = animOpt.label,
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = if (selected) SettingsIndigoEnd else Color.White
+                        )
+                        Text(
+                            text = animOpt.subtitle,
+                            fontSize = 11.sp,
+                            color = if (selected) SettingsIndigoEnd.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.78f)
+                        )
+                    }
+                    if (selected) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SettingsIndigoEnd)
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = "animação ao abrir e voltar dos apps",
+            fontFamily = LocalLauncherAccentFont.current,
+            fontSize = 16.sp,
+            color = Color.White
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppEntryAnimStyle.entries.forEach { entryOpt ->
+                val selected = settings.appEntryAnimStyle == entryOpt
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.14f))
+                        .clickable { onUpdate { it.copy(appEntryAnimStyle = entryOpt) } }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("entry_anim_option_${entryOpt.id}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = entryOpt.label,
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = if (selected) SettingsIndigoEnd else Color.White
+                        )
+                        Text(
+                            text = entryOpt.subtitle,
+                            fontSize = 11.sp,
+                            color = if (selected) SettingsIndigoEnd.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.78f)
+                        )
+                    }
+                    if (selected) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SettingsIndigoEnd)
+                    }
+                }
+            }
+        }
 
         Column {
             Text(

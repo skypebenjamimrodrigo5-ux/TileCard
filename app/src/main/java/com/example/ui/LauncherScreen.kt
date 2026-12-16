@@ -14,6 +14,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -77,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppEntry
+import com.example.model.AppEntryAnimStyle
 import com.example.model.BuiltInAppId
 import com.example.model.LauncherBackgroundMode
 import com.example.model.LauncherIconTheme
@@ -88,6 +94,7 @@ import com.example.ui.apps.CalculatorCardApp
 import com.example.ui.apps.CallLogCardApp
 import com.example.ui.apps.ClockCardApp
 import com.example.ui.apps.GalleryCardApp
+import com.example.ui.apps.GamesCardApp
 import com.example.ui.apps.MusicCardApp
 import com.example.ui.apps.NotesCardApp
 import com.example.ui.apps.SettingsCardApp
@@ -140,6 +147,8 @@ fun TileCardLauncherRoot(
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     val openFolderId by viewModel.openFolderId.collectAsStateWithLifecycle()
     val recentPackages by viewModel.recentPackages.collectAsStateWithLifecycle()
+    val gameApps by viewModel.gameApps.collectAsStateWithLifecycle()
+    val appLaunchStats by viewModel.appLaunchStats.collectAsStateWithLifecycle()
     val notificationsByPkg by viewModel.notificationsByPackage.collectAsStateWithLifecycle()
     val allNotifications by viewModel.notifications.collectAsStateWithLifecycle()
     val hasNotifAccess by viewModel.hasNotificationAccess.collectAsStateWithLifecycle()
@@ -191,12 +200,17 @@ fun TileCardLauncherRoot(
         val appsByPkg = remember(allApps) { allApps.associateBy { it.packageName } }
         val foldersById = remember(folders) { folders.associateBy { it.id } }
         val pinnedSet = remember(pinnedTiles) { pinnedTiles.map { it.packageName }.toSet() }
+        val topPlayedGame = remember(gameApps, appLaunchStats) {
+            gameApps.maxByOrNull { appLaunchStats[it.packageName]?.playCount ?: 0 }
+        }
+        val topPlayedGameCount = topPlayedGame?.let { appLaunchStats[it.packageName]?.playCount ?: 0 } ?: 0
         val useWhiteIcons = settings.iconTheme == LauncherIconTheme.WHITE_METRO
         val isMusicActive = musicState.isPlaying || (musicState.externalMedia?.isPlaying == true)
         var lastSwipeDir by remember { mutableFloatStateOf(1f) }
         var customizingPackage by remember { mutableStateOf<String?>(null) }
         var showCreateFolderPrompt by remember { mutableStateOf(false) }
         var folderEditorTarget by remember { mutableStateOf<TileFolder?>(null) }
+        var folderInitialSelectedPackages by remember { mutableStateOf<List<String>>(emptyList()) }
         var isFolderEditorVisible by remember { mutableStateOf(false) }
 
         val density = LocalDensity.current
@@ -243,21 +257,40 @@ fun TileCardLauncherRoot(
             containerColor = rootScaffoldBg
         ) { _ ->
             Box(modifier = Modifier.fillMaxSize()) {
-                // Main Live Tiles Home Surface with Windows Phone 3D Turnstile Enter/Return
+                // Main Live Tiles Home Surface with selectable Enter/Return animations
                 val turnstileVal = homeTurnstileProgress.value
+                val entryAnimStyle = settings.appEntryAnimStyle
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(homeSurfaceBg)
                         .graphicsLayer {
                             if (turnstileVal > 0.001f) {
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                rotationY = -62f * turnstileVal
-                                translationX = -44f * turnstileVal * density.density
-                                scaleX = 1f - 0.06f * turnstileVal
-                                scaleY = 1f - 0.06f * turnstileVal
-                                alpha = (1f - turnstileVal * 0.92f).coerceIn(0f, 1f)
-                                cameraDistance = 16f * density.density
+                                when (entryAnimStyle) {
+                                    AppEntryAnimStyle.NORMAL -> {
+                                        scaleX = 1f - 0.03f * turnstileVal
+                                        scaleY = 1f - 0.03f * turnstileVal
+                                        alpha = (1f - turnstileVal * 0.85f).coerceIn(0f, 1f)
+                                    }
+                                    AppEntryAnimStyle.TURNSTILE -> {
+                                        transformOrigin = TransformOrigin(0f, 0.5f)
+                                        rotationY = -62f * turnstileVal
+                                        translationX = -44f * turnstileVal * density.density
+                                        scaleX = 1f - 0.06f * turnstileVal
+                                        scaleY = 1f - 0.06f * turnstileVal
+                                        alpha = (1f - turnstileVal * 0.92f).coerceIn(0f, 1f)
+                                        cameraDistance = 16f * density.density
+                                    }
+                                    AppEntryAnimStyle.CARD_ZOOM -> {
+                                        scaleX = 1f - 0.12f * turnstileVal
+                                        scaleY = 1f - 0.12f * turnstileVal
+                                        alpha = (1f - turnstileVal * 0.95f).coerceIn(0f, 1f)
+                                    }
+                                    AppEntryAnimStyle.SLIDE_HORIZONTAL -> {
+                                        translationX = -96f * turnstileVal * density.density
+                                        alpha = (1f - turnstileVal * 0.72f).coerceIn(0f, 1f)
+                                    }
+                                }
                             }
                         }
                         .then(if (isDrawerOpen) Modifier.blur(10.dp) else Modifier)
@@ -370,6 +403,9 @@ fun TileCardLauncherRoot(
                                                 batteryPercent = battery.percent,
                                                 recentCalls = recentCalls,
                                                 galleryPhotos = galleryPhotos,
+                                                topGame = topPlayedGame,
+                                                topGamePlays = topPlayedGameCount,
+                                                totalGamesCount = gameApps.size,
                                                 columnIndex = visualCol,
                                                 totalColumns = effectiveColumns,
                                                 onTapOpenApp = { viewModel.openApp(app) },
@@ -437,6 +473,26 @@ fun TileCardLauncherRoot(
                     }
                 }
 
+                // Shield Home tiles from stray taps whenever any overlay or built-in app is active
+                val isOverlayBlockingHome = isDrawerOpen ||
+                    isTopShadeOpen ||
+                    activeBuiltIn != null ||
+                    expandedPackage != null ||
+                    openFolderId != null ||
+                    isFolderEditorVisible ||
+                    showCreateFolderPrompt ||
+                    customizingPackage != null
+                if (isOverlayBlockingHome) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { /* absorb touches while overlay is active */ }
+                    )
+                }
+
                 // Centered Floating Expanded Live Card with Dimmed Backdrop & Smooth Return Animation
                 val expandedAppAndCfg = remember(expandedPackage, pinnedTiles, appsByPkg) {
                     expandedPackage?.let { pkg ->
@@ -461,6 +517,9 @@ fun TileCardLauncherRoot(
                         recentCalls = recentCalls,
                         hasCallLogPermission = hasCallLogPermission,
                         galleryPhotos = galleryPhotos,
+                        gameApps = gameApps,
+                        appLaunchStats = appLaunchStats,
+                        onLaunchGameApp = { viewModel.openApp(it) },
                         hasNotificationAccess = hasNotifAccess,
                         initialDirection = lastSwipeDir,
                         flipIntensity = settings.flipIntensity,
@@ -499,6 +558,7 @@ fun TileCardLauncherRoot(
                         onEditFolder = {
                             viewModel.openFolder(null)
                             folderEditorTarget = activeFolder
+                            folderInitialSelectedPackages = emptyList()
                             isFolderEditorVisible = true
                         }
                     )
@@ -513,7 +573,13 @@ fun TileCardLauncherRoot(
                     useWhiteIcons = useWhiteIcons,
                     onClose = { viewModel.setAppDrawerOpen(false) },
                     onOpenApp = { viewModel.openApp(it) },
-                    onTogglePin = { viewModel.togglePinApp(it) }
+                    onTogglePin = { viewModel.togglePinApp(it) },
+                    onCreateFolderWithApps = { chosenPackages ->
+                        viewModel.setAppDrawerOpen(false)
+                        folderEditorTarget = null
+                        folderInitialSelectedPackages = chosenPackages
+                        isFolderEditorVisible = true
+                    }
                 )
 
                 // Pull-down Top Notification & Music Shade Overlay
@@ -544,12 +610,39 @@ fun TileCardLauncherRoot(
                     )
                 }
 
-                // Built-in Native Gradient Card Mini-Apps with Windows Phone 3D Turnstile Enter/Return
+                // Built-in Native Gradient Card Mini-Apps with selectable Enter/Return animations
                 AnimatedContent(
                     targetState = activeBuiltIn,
                     transitionSpec = {
-                        fadeIn(tween(280, delayMillis = 40, easing = FastOutSlowInEasing)) togetherWith
-                            fadeOut(tween(240, easing = FastOutSlowInEasing))
+                        when (entryAnimStyle) {
+                            AppEntryAnimStyle.NORMAL -> {
+                                (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                                    slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 16 }) togetherWith
+                                    fadeOut(tween(180, easing = FastOutSlowInEasing))
+                            }
+                            AppEntryAnimStyle.TURNSTILE -> {
+                                fadeIn(tween(280, delayMillis = 40, easing = FastOutSlowInEasing)) togetherWith
+                                    fadeOut(tween(240, easing = FastOutSlowInEasing))
+                            }
+                            AppEntryAnimStyle.CARD_ZOOM -> {
+                                (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                                    scaleIn(
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        ),
+                                        initialScale = 0.82f
+                                    )) togetherWith
+                                    (fadeOut(tween(190, easing = FastOutSlowInEasing)) +
+                                        scaleOut(tween(190), targetScale = 0.88f))
+                            }
+                            AppEntryAnimStyle.SLIDE_HORIZONTAL -> {
+                                (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } +
+                                    fadeIn(tween(220))) togetherWith
+                                    (slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it } +
+                                        fadeOut(tween(180)))
+                            }
+                        }
                     },
                     label = "builtin_mini_app"
                 ) { currentApp ->
@@ -558,7 +651,8 @@ fun TileCardLauncherRoot(
                             transitionSpec = { tween(280, easing = FastOutSlowInEasing) },
                             label = "app_turnstile_rot"
                         ) { state ->
-                            when (state) {
+                            if (entryAnimStyle != AppEntryAnimStyle.TURNSTILE) 0f
+                            else when (state) {
                                 EnterExitState.PreEnter -> 54f
                                 EnterExitState.Visible -> 0f
                                 EnterExitState.PostExit -> 54f
@@ -568,7 +662,8 @@ fun TileCardLauncherRoot(
                             transitionSpec = { tween(280, easing = FastOutSlowInEasing) },
                             label = "app_turnstile_slide"
                         ) { state ->
-                            when (state) {
+                            if (entryAnimStyle != AppEntryAnimStyle.TURNSTILE) 0f
+                            else when (state) {
                                 EnterExitState.PreEnter -> 110f * density.density
                                 EnterExitState.Visible -> 0f
                                 EnterExitState.PostExit -> 110f * density.density
@@ -578,11 +673,17 @@ fun TileCardLauncherRoot(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { /* consume background taps inside built-in app */ }
                                 .graphicsLayer {
-                                    transformOrigin = TransformOrigin(0f, 0.5f)
-                                    rotationY = turnstileRotation
-                                    translationX = turnstileSlideX
-                                    cameraDistance = 16f * density.density
+                                    if (entryAnimStyle == AppEntryAnimStyle.TURNSTILE) {
+                                        transformOrigin = TransformOrigin(0f, 0.5f)
+                                        rotationY = turnstileRotation
+                                        translationX = turnstileSlideX
+                                        cameraDistance = 16f * density.density
+                                    }
                                 }
                         ) {
                             when (currentApp) {
@@ -629,6 +730,18 @@ fun TileCardLauncherRoot(
                                     onImportUris = { viewModel.importGalleryUris(it) },
                                     onToggleFavorite = { viewModel.toggleGalleryFavorite(it) },
                                     onDeletePhoto = { viewModel.deleteGalleryPhoto(it) },
+                                    onBack = { viewModel.closeBuiltInApp() }
+                                )
+                                BuiltInAppId.GAMES -> GamesCardApp(
+                                    games = gameApps,
+                                    allApps = allApps,
+                                    launchStats = appLaunchStats,
+                                    pinnedPackages = pinnedSet,
+                                    useWhiteIcons = useWhiteIcons,
+                                    onLaunchGame = { viewModel.openApp(it) },
+                                    onAddGame = { viewModel.addManualGame(it) },
+                                    onRemoveGame = { viewModel.removeGame(it) },
+                                    onTogglePin = { viewModel.togglePinApp(it) },
                                     onBack = { viewModel.closeBuiltInApp() }
                                 )
                                 BuiltInAppId.SETTINGS -> SettingsCardApp(
@@ -682,6 +795,7 @@ fun TileCardLauncherRoot(
                                     onEditFolderApps = {
                                         customizingPackage = null
                                         folderEditorTarget = folder
+                                        folderInitialSelectedPackages = emptyList()
                                         isFolderEditorVisible = true
                                     }
                                 )
@@ -702,8 +816,15 @@ fun TileCardLauncherRoot(
                                     onCreateFolderFromHere = {
                                         customizingPackage = null
                                         folderEditorTarget = null
+                                        folderInitialSelectedPackages = listOf(app.packageName)
                                         isFolderEditorVisible = true
-                                    }
+                                    },
+                                    onOpenAppInfo = if (!app.isBuiltIn) {
+                                        { viewModel.openAppInfo(app.packageName) }
+                                    } else null,
+                                    onUninstallApp = if (!app.isBuiltIn) {
+                                        { viewModel.uninstallApp(app.packageName) }
+                                    } else null
                                 )
                             }
                         }
@@ -716,6 +837,7 @@ fun TileCardLauncherRoot(
                         onConfirmCreate = {
                             showCreateFolderPrompt = false
                             folderEditorTarget = null
+                            folderInitialSelectedPackages = emptyList()
                             isFolderEditorVisible = true
                         }
                     )
@@ -725,8 +847,12 @@ fun TileCardLauncherRoot(
                     val editing = folderEditorTarget
                     FolderEditorDialog(
                         initialFolder = editing,
+                        initialSelectedPackages = folderInitialSelectedPackages,
                         allApps = allApps,
-                        onDismiss = { isFolderEditorVisible = false },
+                        onDismiss = {
+                            isFolderEditorVisible = false
+                            folderInitialSelectedPackages = emptyList()
+                        },
                         onSave = { name, paletteId, appPackages ->
                             if (editing == null) {
                                 viewModel.createFolder(name, paletteId, appPackages)

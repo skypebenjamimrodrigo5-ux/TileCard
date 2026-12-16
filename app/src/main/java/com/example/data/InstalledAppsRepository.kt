@@ -3,16 +3,20 @@ package com.example.data
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.R
 import com.example.model.AppEntry
+import com.example.model.AppEntryAnimStyle
 import com.example.model.BuiltInAppId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,6 +48,11 @@ class InstalledAppsRepository(private val context: Context) {
             .distinctBy { it.activityInfo.packageName }
             .mapIndexed { idx, info ->
                 val pkg = info.activityInfo.packageName
+                val appInfo = info.activityInfo.applicationInfo
+                val isDetectedGame = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    appInfo.category == ApplicationInfo.CATEGORY_GAME) ||
+                    @Suppress("DEPRECATION")
+                    ((appInfo.flags and ApplicationInfo.FLAG_IS_GAME) != 0)
                 val label = info.loadLabel(pm)?.toString()?.trim().takeUnless { it.isNullOrBlank() } ?: pkg
                 val rawDrawable = try { info.loadIcon(pm) } catch (_: Exception) { null }
                 val icon = rawDrawable?.let { runCatching { drawableToImageBitmap(it) }.getOrNull() }
@@ -54,7 +63,8 @@ class InstalledAppsRepository(private val context: Context) {
                     isBuiltIn = false,
                     iconBitmap = icon,
                     whiteIconBitmap = whiteIcon,
-                    defaultPaletteId = inferPaletteForPackage(pkg, idx)
+                    defaultPaletteId = if (isDetectedGame) "games" else inferPaletteForPackage(pkg, idx),
+                    isGame = isDetectedGame
                 )
             }
 
@@ -79,16 +89,62 @@ class InstalledAppsRepository(private val context: Context) {
         }
     }
 
-    fun launchInstalledApp(packageName: String): Boolean {
+    fun launchInstalledApp(
+        packageName: String,
+        animStyle: AppEntryAnimStyle = AppEntryAnimStyle.TURNSTILE
+    ): Boolean {
         return try {
             val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val animOptions = ActivityOptions.makeCustomAnimation(
-                context,
-                R.anim.wp_app_enter,
-                R.anim.wp_home_exit
-            ).toBundle()
-            context.startActivity(intent, animOptions)
+            val animOptions = when (animStyle) {
+                AppEntryAnimStyle.NORMAL -> null
+                AppEntryAnimStyle.TURNSTILE -> ActivityOptions.makeCustomAnimation(
+                    context,
+                    R.anim.wp_app_enter,
+                    R.anim.wp_home_exit
+                ).toBundle()
+                AppEntryAnimStyle.CARD_ZOOM -> ActivityOptions.makeCustomAnimation(
+                    context,
+                    R.anim.zoom_app_enter,
+                    R.anim.zoom_home_exit
+                ).toBundle()
+                AppEntryAnimStyle.SLIDE_HORIZONTAL -> ActivityOptions.makeCustomAnimation(
+                    context,
+                    R.anim.slide_app_enter,
+                    R.anim.slide_home_exit
+                ).toBundle()
+            }
+            if (animOptions != null) {
+                context.startActivity(intent, animOptions)
+            } else {
+                context.startActivity(intent)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun openAppInfo(packageName: String): Boolean {
+        return try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun uninstallApp(packageName: String): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_DELETE).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
             true
         } catch (_: Exception) {
             false

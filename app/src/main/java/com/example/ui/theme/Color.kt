@@ -60,6 +60,9 @@ val GalleryRoseEnd = Color(0xFF8B5CF6)
 val FolderOrangeStart = Color(0xFFFF7A00)
 val FolderOrangeEnd = Color(0xFFEA580C)
 
+val GamesArcadeStart = Color(0xFF7C3AED)
+val GamesArcadeEnd = Color(0xFF06B6D4)
+
 val BatteryGreenPill = Color(0xFF1EA33F)
 val FrostedGrayBar = Color(0xFFB5B8BE)
 
@@ -92,5 +95,6 @@ val TilePalettes = listOf(
     TilePalettePreset("calllog", "Oceano Chamadas", CallLogStart, CallLogEnd),
     TilePalettePreset("notes", "Notas Douradas", NotesAmberStart, NotesAmberEnd),
     TilePalettePreset("gallery", "Galeria Prisma", GalleryRoseStart, GalleryRoseEnd),
+    TilePalettePreset("games", "Arcade Neon", GamesArcadeStart, GamesArcadeEnd),
     TilePalettePreset("sky", "Céu Lavanda", WeatherSkyStart, WeatherSkyEnd)
 )

@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -34,15 +36,23 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.model.AppEntry
 import com.example.model.resolveTileColors
+import com.example.ui.theme.FolderOrangeStart
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.PlusJakartaFamily
 import com.example.ui.theme.SpaceGroteskFamily
@@ -76,17 +87,43 @@ fun AppDrawerOverlay(
     useWhiteIcons: Boolean,
     onClose: () -> Unit,
     onOpenApp: (AppEntry) -> Unit,
-    onTogglePin: (AppEntry) -> Unit
+    onTogglePin: (AppEntry) -> Unit,
+    onCreateFolderWithApps: (List<String>) -> Unit
 ) {
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(androidx.compose.animation.core.tween(240)) + slideInVertically { it / 5 },
         exit = fadeOut(androidx.compose.animation.core.tween(200)) + slideOutVertically { it / 5 }
     ) {
-        BackHandler(enabled = visible) { onClose() }
-
         var searchQuery by remember { mutableStateOf("") }
         var showAlphabetGrid by remember { mutableStateOf(false) }
+        var isFolderSelectMode by remember { mutableStateOf(false) }
+        val selectedForFolder = remember { mutableStateListOf<String>() }
+
+        LaunchedEffect(visible) {
+            if (!visible) {
+                isFolderSelectMode = false
+                selectedForFolder.clear()
+            }
+        }
+
+        BackHandler(enabled = visible) {
+            if (isFolderSelectMode) {
+                isFolderSelectMode = false
+                selectedForFolder.clear()
+            } else {
+                onClose()
+            }
+        }
+
+        fun toggleFolderSelection(pkg: String) {
+            if (selectedForFolder.contains(pkg)) {
+                selectedForFolder.remove(pkg)
+            } else {
+                selectedForFolder.add(pkg)
+            }
+        }
+
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
         val accentFont = com.example.ui.theme.LocalLauncherAccentFont.current
@@ -135,6 +172,10 @@ fun AppDrawerOverlay(
                         )
                     )
                 )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { /* consume all background taps so Home tiles underneath are never clicked */ }
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .testTag("app_drawer_overlay")
@@ -142,9 +183,9 @@ fun AppDrawerOverlay(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 22.dp, vertical = 12.dp)
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
             ) {
-                // Header: Giant "apps" + "pesquisar" pill matching Screenshot 3
+                // Header: Giant "apps" + responsive "pesquisar" pill + Folder + Close buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -154,19 +195,23 @@ fun AppDrawerOverlay(
                         text = "apps",
                         fontFamily = SpaceGroteskFamily,
                         fontWeight = FontWeight.Normal,
-                        fontSize = 54.sp,
+                        fontSize = 48.sp,
                         letterSpacing = (-1.5).sp,
                         color = Color.White.copy(alpha = 0.85f),
                         modifier = Modifier.clickable(onClick = onClose)
                     )
 
+                    Spacer(modifier = Modifier.width(10.dp))
+
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(156.dp)
+                                .weight(1f, fill = false)
+                                .widthIn(min = 96.dp, max = 160.dp)
                                 .height(46.dp)
                                 .clip(RoundedCornerShape(23.dp))
                                 .background(
@@ -222,9 +267,32 @@ fun AppDrawerOverlay(
                         }
 
                         IconButton(
+                            onClick = {
+                                if (isFolderSelectMode) {
+                                    isFolderSelectMode = false
+                                    selectedForFolder.clear()
+                                } else {
+                                    isFolderSelectMode = true
+                                }
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isFolderSelectMode) FolderOrangeStart.copy(alpha = 0.85f)
+                                    else Color.Black.copy(alpha = 0.2f)
+                                )
+                                .testTag("app_drawer_folder_mode_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CreateNewFolder,
+                                contentDescription = "Criar pasta com apps",
+                                tint = Color.White
+                            )
+                        }
+
+                        IconButton(
                             onClick = onClose,
                             modifier = Modifier
-                                .size(44.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(Color.Black.copy(alpha = 0.2f))
                                 .testTag("app_drawer_close_button")
@@ -236,6 +304,75 @@ fun AppDrawerOverlay(
                             )
                         }
                     }
+                }
+
+                if (isFolderSelectMode) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xD8241C16))
+                            .border(1.dp, FolderOrangeStart.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "nova pasta (${selectedForFolder.size} apps)",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = Color.White
+                            )
+                            Text(
+                                text = if (selectedForFolder.size < 3) {
+                                    "Toque em pelo menos ${3 - selectedForFolder.size} app(s)"
+                                } else {
+                                    "Pronto! Crie ou adicione mais apps"
+                                },
+                                fontFamily = PlusJakartaFamily,
+                                fontSize = 11.sp,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = {
+                                    isFolderSelectMode = false
+                                    selectedForFolder.clear()
+                                }
+                            ) {
+                                Text("Sair", color = Color.White.copy(alpha = 0.85f), fontFamily = JetBrainsMonoFamily, fontSize = 12.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    val chosen = selectedForFolder.toList()
+                                    isFolderSelectMode = false
+                                    selectedForFolder.clear()
+                                    onCreateFolderWithApps(chosen)
+                                },
+                                enabled = selectedForFolder.size >= 3,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = FolderOrangeStart,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("drawer_confirm_folder_btn")
+                            ) {
+                                Text("Criar pasta", fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                } else {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "segure um app para criar pasta",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.56f)
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -257,13 +394,27 @@ fun AppDrawerOverlay(
                             )
                         }
                         items(recentApps, key = { "recent_${it.packageName}" }) { app ->
+                            val isSelected = selectedForFolder.contains(app.packageName)
                             DrawerAppRow(
                                 app = app,
                                 isPinned = pinnedPackages.contains(app.packageName),
                                 useWhiteIcons = useWhiteIcons,
-                                onClick = { onOpenApp(app) },
-                                onLongClick = { onTogglePin(app) },
-                                onTogglePinClick = { onTogglePin(app) }
+                                isSelectionMode = isFolderSelectMode,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (isFolderSelectMode) toggleFolderSelection(app.packageName)
+                                    else onOpenApp(app)
+                                },
+                                onLongClick = {
+                                    if (!isFolderSelectMode) {
+                                        isFolderSelectMode = true
+                                    }
+                                    toggleFolderSelection(app.packageName)
+                                },
+                                onTogglePinClick = {
+                                    if (isFolderSelectMode) toggleFolderSelection(app.packageName)
+                                    else onTogglePin(app)
+                                }
                             )
                         }
                     }
@@ -298,13 +449,27 @@ fun AppDrawerOverlay(
                             }
                         }
                         items(appsInLetter, key = { "alpha_${it.packageName}" }) { app ->
+                            val isSelected = selectedForFolder.contains(app.packageName)
                             DrawerAppRow(
                                 app = app,
                                 isPinned = pinnedPackages.contains(app.packageName),
                                 useWhiteIcons = useWhiteIcons,
-                                onClick = { onOpenApp(app) },
-                                onLongClick = { onTogglePin(app) },
-                                onTogglePinClick = { onTogglePin(app) }
+                                isSelectionMode = isFolderSelectMode,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (isFolderSelectMode) toggleFolderSelection(app.packageName)
+                                    else onOpenApp(app)
+                                },
+                                onLongClick = {
+                                    if (!isFolderSelectMode) {
+                                        isFolderSelectMode = true
+                                    }
+                                    toggleFolderSelection(app.packageName)
+                                },
+                                onTogglePinClick = {
+                                    if (isFolderSelectMode) toggleFolderSelection(app.packageName)
+                                    else onTogglePin(app)
+                                }
                             )
                         }
                     }
@@ -334,6 +499,8 @@ private fun DrawerAppRow(
     app: AppEntry,
     isPinned: Boolean,
     useWhiteIcons: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onTogglePinClick: () -> Unit
@@ -344,11 +511,18 @@ private fun DrawerAppRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
+            .then(
+                if (isSelected) {
+                    Modifier
+                        .background(FolderOrangeStart.copy(alpha = 0.24f))
+                        .border(1.5.dp, FolderOrangeStart, RoundedCornerShape(18.dp))
+                } else Modifier
+            )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(vertical = 4.dp, horizontal = 2.dp)
+            .padding(vertical = 4.dp, horizontal = 4.dp)
             .testTag("drawer_app_${app.packageName}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -394,12 +568,21 @@ private fun DrawerAppRow(
             onClick = onTogglePinClick,
             modifier = Modifier.testTag("pin_toggle_${app.packageName}")
         ) {
-            Icon(
-                imageVector = Icons.Rounded.PushPin,
-                contentDescription = if (isPinned) "Desafixar ${app.label}" else "Fixar ${app.label}",
-                tint = if (isPinned) Color.White else Color.White.copy(alpha = 0.35f),
-                modifier = Modifier.size(20.dp)
-            )
+            if (isSelectionMode) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    contentDescription = if (isSelected) "Selecionado" else "Selecionar ${app.label}",
+                    tint = if (isSelected) FolderOrangeStart else Color.White.copy(alpha = 0.45f),
+                    modifier = Modifier.size(24.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.PushPin,
+                    contentDescription = if (isPinned) "Desafixar ${app.label}" else "Fixar ${app.label}",
+                    tint = if (isPinned) Color.White else Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

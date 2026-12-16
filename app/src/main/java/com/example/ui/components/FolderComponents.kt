@@ -248,13 +248,11 @@ fun FolderLiveTileCard(
                     .clip(RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                AnimatedContent(
+                TileFaceFlipTransition(
                     targetState = walkingPhase,
-                    transitionSpec = {
-                        (slideInVertically(tween(420, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(300))) togetherWith
-                            (slideOutVertically(tween(420, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(240)))
-                    },
-                    label = "folder_anim_${folder.id}"
+                    animStyle = settings.tileNotifAnimStyle,
+                    flipIntensity = settings.flipIntensity,
+                    modifier = Modifier.fillMaxSize()
                 ) { isWalking ->
                     if (isWalking && folderApps.isNotEmpty()) {
                         FolderHorizontalMarchStrip(
@@ -292,16 +290,15 @@ private fun FolderHorizontalMarchStrip(
     apps: List<AppEntry>,
     useWhiteIcons: Boolean
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "folder_march")
-    val progress by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "folder_march_progress"
-    )
+    // 1 complete horizontal loop per active phase before showing apps in order
+    val progress = remember(apps) { Animatable(0f) }
+    LaunchedEffect(apps) {
+        progress.snapTo(0f)
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 3900, easing = LinearEasing)
+        )
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -311,15 +308,15 @@ private fun FolderHorizontalMarchStrip(
     ) {
         val density = LocalDensity.current
         val containerWidthPx = with(density) { maxWidth.toPx() }
-        val iconSizeDp = 38
+        val iconSizeDp = 42
         val spacingDp = 12
         val itemCount = apps.size.coerceAtLeast(1)
         val totalStripPx = with(density) { ((iconSizeDp + spacingDp) * itemCount).dp.toPx() }
 
-        // Straight horizontal glide strictly inside the clipped tile bounds
-        val startX = -totalStripPx * 0.65f
-        val endX = containerWidthPx + 12f
-        val currentX = startX + (endX - startX) * progress
+        // Complete horizontal sweep inside the card: enters from left and exits right cleanly
+        val startX = -totalStripPx
+        val endX = containerWidthPx + 8f
+        val currentX = startX + (endX - startX) * progress.value
 
         Row(
             modifier = Modifier.offset { IntOffset(currentX.roundToInt(), 0) },
@@ -329,12 +326,12 @@ private fun FolderHorizontalMarchStrip(
             apps.forEach { app ->
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color.White.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    TileAppVisual(app = app, sizeDp = 30, useWhiteIcons = useWhiteIcons)
+                    TileAppVisual(app = app, sizeDp = 28, useWhiteIcons = useWhiteIcons)
                 }
             }
         }
@@ -621,6 +618,7 @@ fun CreateFolderPromptDialog(
 @Composable
 fun FolderEditorDialog(
     initialFolder: TileFolder?,
+    initialSelectedPackages: List<String> = emptyList(),
     allApps: List<AppEntry>,
     onDismiss: () -> Unit,
     onSave: (name: String, paletteId: String, appPackages: List<String>) -> Unit,
@@ -635,9 +633,10 @@ fun FolderEditorDialog(
     var selectedPalette by remember(initialFolder) {
         mutableStateOf(initialFolder?.paletteId ?: "orange")
     }
-    val selectedPackages = remember(initialFolder) {
+    val selectedPackages = remember(initialFolder, initialSelectedPackages) {
         mutableStateListOf<String>().apply {
-            initialFolder?.appPackages?.let { addAll(it) }
+            val seed = initialFolder?.appPackages ?: initialSelectedPackages
+            addAll(seed.distinct())
         }
     }
     var searchQuery by remember { mutableStateOf("") }
