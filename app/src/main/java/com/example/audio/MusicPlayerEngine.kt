@@ -2,6 +2,7 @@ package com.example.audio
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -12,6 +13,7 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
+import android.provider.DocumentsContract
 import com.example.service.LauncherNotificationListenerService
 import com.example.service.NotificationStore
 import kotlinx.coroutines.CoroutineScope
@@ -48,7 +50,8 @@ data class MusicPlayerState(
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 180_000L,
-    val externalMedia: ExternalMediaInfo? = null
+    val externalMedia: ExternalMediaInfo? = null,
+    val linkedFolderUris: List<String> = emptyList()
 ) {
     val currentTrack: MusicTrack?
         get() = tracks.getOrNull(currentIndex)
@@ -64,6 +67,7 @@ class MusicPlayerEngine(
     private val context: Context,
     private val scope: CoroutineScope
 ) {
+    private val prefs = context.getSharedPreferences("tilecard_music_library", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(MusicPlayerState())
     val state: StateFlow<MusicPlayerState> = _state.asStateFlow()
 
@@ -73,6 +77,7 @@ class MusicPlayerEngine(
     private var activeController: MediaController? = null
 
     init {
+        loadSavedMusicLibrary()
         startTicker()
     }
 
@@ -99,6 +104,170 @@ class MusicPlayerEngine(
                 delay(500L)
             }
         }
+    }
+
+    fun loadSavedMusicLibrary() {
+        scope.launch(Dispatchers.IO) {
+            val savedTrees = prefs.getStringSet("music_tree_uris", emptySet())?.toList().orEmpty()
+            val savedFileUris = prefs.getStringSet("music_file_uris", emptySet())?.toList().orEmpty()
+
+            val discovered = mutableListOf<MusicTrack>()
+            val seenIds = HashSet<String>()
+
+            savedTrees.forEach { treeStr ->
+                val treeUri = runCatching { Uri.parse(treeStr) }.getOrNull() ?: return@forEach
+                val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+                    ?: return@forEach
+                scanTreeAudio(
+                    treeUri = treeUri,
+                    documentId = rootDocId,
+                    depth = 0,
+                    maxDepth = 2,
+                    maxItems = 180,
+                    seenIds = seenIds,
+                    out = discovered
+                )
+            }
+
+            savedFileUris.forEachIndexed { idx, uriStr ->
+                if (seenIds.add(uriStr)) {
+                    val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return@forEachIndexed
+                    discovered.add(extractTrackFromUri(uri, idx, fastOnly = false))
+                }
+            }
+
+            val allTracks = discovered + defaultBuiltInTracks
+            _state.value = _state.value.copy(
+                tracks = allTracks,
+                linkedFolderUris = savedTrees,
+                currentIndex = _state.value.currentIndex.coerceIn(0, (allTracks.size - 1).coerceAtLeast(0))
+            )
+        }
+    }
+
+    fun connectMusicFolder(treeUri: Uri) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val current = prefs.getStringSet("music_tree_uris", emptySet())?.toMutableSet() ?: mutableSetOf()
+            current.add(treeUri.toString())
+            prefs.edit().putStringSet("music_tree_uris", current).apply()
+            loadSavedMusicLibrary()
+        }
+    }
+
+    fun disconnectMusicFolder(treeUriStr: String) {
+        scope.launch(Dispatchers.IO) {
+            val current = prefs.getStringSet("music_tree_uris", emptySet())?.toMutableSet() ?: mutableSetOf()
+            current.remove(treeUriStr)
+            prefs.edit().putStringSet("music_tree_uris", current).apply()
+            loadSavedMusicLibrary()
+        }
+    }
+
+    private fun scanTreeAudio(
+        treeUri: Uri,
+        documentId: String,
+        depth: Int,
+        maxDepth: Int,
+        maxItems: Int,
+        seenIds: MutableSet<String>,
+        out: MutableList<MusicTrack>
+    ) {
+        if (out.size >= maxItems) return
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        runCatching {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+
+                val subDirs = mutableListOf<String>()
+                while (cursor.moveToNext() && out.size < maxItems) {
+                    val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                    val name = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else "Música"
+                    val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (depth < maxDepth && !name.startsWith(".")) {
+                            subDirs.add(docId)
+                        }
+                    } else if (mime.startsWith("audio/") || isLikelyAudioFilename(name)) {
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        val docIdKey = docUri.toString()
+                        if (seenIds.add(docIdKey)) {
+                            val cleanName = name.substringBeforeLast('.').ifBlank { "Faixa local" }
+                            // Fast metadata extraction on first 24 tracks so big folders open instantly
+                            val track = if (out.size < 24) {
+                                extractTrackFromUri(docUri, out.size, fastOnly = false, fallbackTitle = cleanName)
+                            } else {
+                                MusicTrack(
+                                    id = docIdKey,
+                                    title = cleanName,
+                                    artist = "Pasta conectada",
+                                    durationMs = 180_000L,
+                                    uri = docUri
+                                )
+                            }
+                            out.add(track)
+                        }
+                    }
+                }
+                subDirs.forEach { subId ->
+                    if (out.size < maxItems) {
+                        scanTreeAudio(treeUri, subId, depth + 1, maxDepth, maxItems, seenIds, out)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isLikelyAudioFilename(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".aac") ||
+            lower.endsWith(".ogg") || lower.endsWith(".wav") || lower.endsWith(".flac")
+    }
+
+    private fun extractTrackFromUri(
+        uri: Uri,
+        idx: Int,
+        fastOnly: Boolean,
+        fallbackTitle: String? = null
+    ): MusicTrack {
+        var title = fallbackTitle
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
+            ?: "Faixa ${idx + 1}"
+        var artist = "Biblioteca Local"
+        var duration = 180_000L
+        if (!fastOnly) {
+            val retriever = MediaMetadataRetriever()
+            runCatching {
+                retriever.setDataSource(context, uri)
+                title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                    ?.takeIf { it.isNotBlank() } ?: title
+                artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                    ?.takeIf { it.isNotBlank() } ?: artist
+                duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull() ?: duration
+            }
+            runCatching { retriever.release() }
+        }
+        return MusicTrack(
+            id = uri.toString(),
+            title = title,
+            artist = artist,
+            durationMs = duration,
+            uri = uri
+        )
     }
 
     fun refreshExternalMediaSession() {
@@ -149,44 +318,26 @@ class MusicPlayerEngine(
     fun addLocalUris(uris: List<Uri>) {
         if (uris.isEmpty()) return
         scope.launch(Dispatchers.IO) {
+            val savedFileUris = prefs.getStringSet("music_file_uris", emptySet())?.toMutableSet() ?: mutableSetOf()
             val added = uris.mapIndexed { idx, uri ->
                 runCatching {
                     context.contentResolver.takePersistableUriPermission(
                         uri,
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
                     )
                 }
-                var title = "Faixa ${idx + 1}"
-                var artist = "Biblioteca Local"
-                var duration = 180_000L
-                val retriever = MediaMetadataRetriever()
-                runCatching {
-                    retriever.setDataSource(context, uri)
-                    title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                        ?.takeIf { it.isNotBlank() }
-                        ?: uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
-                        ?: title
-                    artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                        ?.takeIf { it.isNotBlank() } ?: artist
-                    duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                        ?.toLongOrNull() ?: duration
-                }
-                runCatching { retriever.release() }
-                MusicTrack(
-                    id = uri.toString(),
-                    title = title,
-                    artist = artist,
-                    durationMs = duration,
-                    uri = uri
-                )
+                savedFileUris.add(uri.toString())
+                extractTrackFromUri(uri, idx, fastOnly = false)
             }
+            prefs.edit().putStringSet("music_file_uris", savedFileUris).apply()
+
             val currentList = _state.value.tracks
             val existingIds = currentList.map { it.id }.toSet()
-            val merged = currentList + added.filterNot { existingIds.contains(it.id) }
-            val firstNewIdx = currentList.size.coerceAtMost(merged.lastIndex)
+            val newTracks = added.filterNot { existingIds.contains(it.id) }
+            val merged = newTracks + currentList
             _state.value = _state.value.copy(tracks = merged)
-            if (added.isNotEmpty()) {
-                playTrackAt(firstNewIdx)
+            if (newTracks.isNotEmpty()) {
+                playTrackAt(0)
             }
         }
     }
@@ -309,19 +460,19 @@ class MusicPlayerEngine(
             var sampleIndex = 0L
 
             val chordProgressions = when (preset) {
-                0 -> listOf( // Warm Lo-Fi Major 7ths
+                0 -> listOf(
                     doubleArrayOf(220.0, 277.18, 329.63, 415.30),
                     doubleArrayOf(196.0, 246.94, 293.66, 369.99),
                     doubleArrayOf(174.61, 220.0, 261.63, 329.63),
                     doubleArrayOf(164.81, 207.65, 246.94, 329.63)
                 )
-                1 -> listOf( // Pulse Metro arpeggio
+                1 -> listOf(
                     doubleArrayOf(261.63, 329.63, 392.00, 523.25),
                     doubleArrayOf(246.94, 293.66, 392.00, 493.88),
                     doubleArrayOf(220.00, 261.63, 329.63, 440.00),
                     doubleArrayOf(196.00, 246.94, 349.23, 392.00)
                 )
-                else -> listOf( // Deep Space Focus
+                else -> listOf(
                     doubleArrayOf(146.83, 220.00, 293.66, 349.23),
                     doubleArrayOf(130.81, 196.00, 261.63, 329.63)
                 )
@@ -329,7 +480,7 @@ class MusicPlayerEngine(
 
             try {
                 while (isActive) {
-                    val barSamples = sampleRate * 2 // 2 seconds per chord
+                    val barSamples = sampleRate * 2
                     for (i in chunk.indices) {
                         val t = sampleIndex.toDouble() / sampleRate
                         val chordIdx = ((sampleIndex / barSamples) % chordProgressions.size).toInt()

@@ -131,7 +131,9 @@ import com.example.model.PinnedTileConfig
 import com.example.model.WeatherData
 import com.example.model.WeatherUiState
 import com.example.model.resolveTileColors
-import com.example.ui.apps.rememberFileImageBitmap
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Edit
+import com.example.ui.apps.rememberGalleryImageBitmap
 import com.example.ui.theme.LocalLauncherAccentFont
 import com.example.ui.theme.LocalLauncherDisplayFont
 import com.example.ui.theme.PinkMagentaStart
@@ -289,6 +291,7 @@ fun LiveTileCard(
             )
             BuiltInAppId.MUSIC -> MusicLiveTileContent(
                 musicState = musicState,
+                showLabels = settings.showTileLabels,
                 staggerDelayMs = columnIndex * 650L
             )
             else -> DefaultLiveTileContent(
@@ -297,6 +300,7 @@ fun LiveTileCard(
                 showWatermark = settings.showWatermarkCount,
                 showPreview = settings.showNotificationPreview,
                 useWhiteIcons = settings.iconTheme == LauncherIconTheme.WHITE_METRO,
+                showLabels = settings.showTileLabels,
                 watermarkOnLeft = columnIndex % 2 == 0,
                 staggerDelayMs = columnIndex * 650L,
                 clockText = clockText,
@@ -311,6 +315,7 @@ fun LiveTileCard(
 @Composable
 private fun MusicLiveTileContent(
     musicState: MusicPlayerState,
+    showLabels: Boolean,
     staggerDelayMs: Long = 0L
 ) {
     val accentFont = LocalLauncherAccentFont.current
@@ -396,17 +401,19 @@ private fun MusicLiveTileContent(
                     contentDescription = "Música",
                     tint = Color.White,
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(if (showLabels) 60.dp else 68.dp)
                         .align(Alignment.Center)
                 )
-                Text(
-                    text = "música",
-                    fontFamily = accentFont,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.9f),
-                    modifier = Modifier.align(Alignment.BottomStart)
-                )
+                if (showLabels) {
+                    Text(
+                        text = "música",
+                        fontFamily = accentFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = Color.White.copy(alpha = 0.94f),
+                        modifier = Modifier.align(Alignment.BottomStart)
+                    )
+                }
             }
         }
     }
@@ -419,6 +426,7 @@ private fun DefaultLiveTileContent(
     showWatermark: Boolean,
     showPreview: Boolean,
     useWhiteIcons: Boolean,
+    showLabels: Boolean,
     watermarkOnLeft: Boolean,
     staggerDelayMs: Long,
     clockText: String,
@@ -471,12 +479,14 @@ private fun DefaultLiveTileContent(
     }
     val liveFaceKey: Any = activeNotif ?: if (showNotifFace && isLiveBuiltInTicker) "live_builtin" else "icon_face"
 
+    val useTopCounterFace = showWatermark && notifCount > 0 && liveFaceKey == "icon_face"
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(if (liveFaceKey == "live_builtin" && app.builtInId == BuiltInAppId.GALLERY && latestPhoto != null) 0.dp else 14.dp)
     ) {
-        if (showWatermark && notifCount > 0) {
+        if (showWatermark && notifCount > 0 && !useTopCounterFace) {
             Text(
                 text = notifCount.toString(),
                 fontFamily = displayFont,
@@ -538,7 +548,7 @@ private fun DefaultLiveTileContent(
                     }
                 } else if (faceState == "live_builtin") {
                     if (app.builtInId == BuiltInAppId.GALLERY && latestPhoto != null) {
-                        val photoBmp = rememberFileImageBitmap(latestPhoto.filePath)
+                        val photoBmp = rememberGalleryImageBitmap(latestPhoto, 420)
                         if (photoBmp != null) {
                             Image(
                                 bitmap = photoBmp,
@@ -636,31 +646,64 @@ private fun DefaultLiveTileContent(
                         }
                     }
                 } else {
-                    Box(modifier = Modifier.align(Alignment.Center)) {
-                        TileAppVisual(app = app, sizeDp = 64, useWhiteIcons = useWhiteIcons)
+                    if (showWatermark && notifCount > 0) {
+                        // Top watermark number + bottom centered app logo matching user's custom design
+                        Text(
+                            text = notifCount.toString(),
+                            fontFamily = displayFont,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = if (showLabels) 52.sp else 62.sp,
+                            lineHeight = if (showLabels) 52.sp else 62.sp,
+                            color = Color.White.copy(alpha = 0.28f),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .offset(y = (-6).dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = if (showLabels) 24.dp else 2.dp)
+                        ) {
+                            TileAppVisual(
+                                app = app,
+                                sizeDp = if (showLabels) 46 else 56,
+                                useWhiteIcons = useWhiteIcons
+                            )
+                        }
+                    } else {
+                        Box(modifier = Modifier.align(Alignment.Center)) {
+                            TileAppVisual(
+                                app = app,
+                                sizeDp = if (showLabels) 60 else 68,
+                                useWhiteIcons = useWhiteIcons
+                            )
+                        }
                     }
 
-                    val bottomInfo = when (app.builtInId) {
-                        BuiltInAppId.CLOCK -> "relógio"
-                        BuiltInAppId.SYSTEM -> "sistema"
-                        BuiltInAppId.SETTINGS -> "personalizar"
-                        BuiltInAppId.CALCULATOR -> "cálculo rápido"
-                        BuiltInAppId.CALL_LOG -> "ligações"
-                        BuiltInAppId.NOTES -> "notas"
-                        BuiltInAppId.GALLERY -> "galeria"
-                        else -> app.label
-                    }
+                    if (showLabels) {
+                        val bottomInfo = when (app.builtInId) {
+                            BuiltInAppId.CLOCK -> "relógio"
+                            BuiltInAppId.SYSTEM -> "sistema"
+                            BuiltInAppId.SETTINGS -> "personalizar"
+                            BuiltInAppId.CALCULATOR -> "cálculo rápido"
+                            BuiltInAppId.CALL_LOG -> "ligações"
+                            BuiltInAppId.NOTES -> "notas"
+                            BuiltInAppId.GALLERY -> "galeria"
+                            else -> app.label
+                        }
 
-                    Text(
-                        text = bottomInfo,
-                        fontFamily = accentFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.align(Alignment.BottomStart)
-                    )
+                        Text(
+                            text = bottomInfo,
+                            fontFamily = accentFont,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            lineHeight = 16.sp,
+                            color = Color.White.copy(alpha = 0.96f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.BottomStart)
+                        )
+                    }
                 }
             }
         }
@@ -1179,7 +1222,7 @@ fun CenteredExpandedLiveCardOverlay(
                         BuiltInAppId.MUSIC -> "controle rápido de músicas."
                         BuiltInAppId.SYSTEM -> "memória, bateria e armazenamento."
                         BuiltInAppId.GALLERY -> "resumo rápido da sua galeria."
-                        BuiltInAppId.NOTES -> "suas notas na nuvem."
+                        BuiltInAppId.NOTES -> "suas anotações offline."
                         BuiltInAppId.WEATHER -> "previsão do tempo em tempo real."
                         else -> "cartão rápido de ${app.label.lowercase()}."
                     }
@@ -1928,14 +1971,14 @@ private fun ExpandedNotesCardBody(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Suas anotações sincronizadas",
+                    text = "Suas anotações offline",
                     fontFamily = displayFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
                     color = Color.White
                 )
                 Text(
-                    text = "Crie cartões coloridos, fixe lembretes no topo e acesse tudo com sua conta Google.",
+                    text = "Crie cartões coloridos, fixe lembretes no topo e acesse tudo instantaneamente sem precisar de login.",
                     fontSize = 12.sp,
                     color = Color.White.copy(alpha = 0.86f)
                 )
@@ -2021,7 +2064,7 @@ private fun ExpandedGalleryCardBody(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 photos.take(3).forEach { photo ->
-                    val bmp = rememberFileImageBitmap(photo.filePath)
+                    val bmp = rememberGalleryImageBitmap(photo, 360)
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -2291,12 +2334,15 @@ private fun HourlyCircleBadge(time: String, temp: String?) {
 fun TileCustomizationDialog(
     app: AppEntry,
     config: PinnedTileConfig,
+    isFolder: Boolean = false,
     onDismiss: () -> Unit,
     onSelectPalette: (String) -> Unit,
     onToggleWide: () -> Unit,
     onMoveEarlier: () -> Unit,
     onMoveLater: () -> Unit,
-    onUnpin: () -> Unit
+    onUnpin: () -> Unit,
+    onEditFolderApps: (() -> Unit)? = null,
+    onCreateFolderFromHere: (() -> Unit)? = null
 ) {
     val activePalette = config.paletteId ?: app.defaultPaletteId
     val accentFont = LocalLauncherAccentFont.current
@@ -2331,7 +2377,7 @@ fun TileCustomizationDialog(
                 }
 
                 Text(
-                    text = "cor do live tile",
+                    text = if (isFolder) "cor da pasta" else "cor do live tile",
                     fontFamily = accentFont,
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2404,7 +2450,27 @@ fun TileCustomizationDialog(
                     ) {
                         Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Desafixar", fontFamily = accentFont, fontSize = 12.sp)
+                        Text(if (isFolder) "Excluir" else "Desafixar", fontFamily = accentFont, fontSize = 12.sp)
+                    }
+                }
+
+                if (isFolder && onEditFolderApps != null) {
+                    OutlinedButton(
+                        onClick = onEditFolderApps,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Editar nome e apps da pasta", fontFamily = accentFont, fontSize = 12.sp)
+                    }
+                } else if (!isFolder && onCreateFolderFromHere != null) {
+                    OutlinedButton(
+                        onClick = onCreateFolderFromHere,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Criar nova pasta de apps", fontFamily = accentFont, fontSize = 12.sp)
                     }
                 }
             }

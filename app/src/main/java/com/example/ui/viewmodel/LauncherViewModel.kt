@@ -30,7 +30,9 @@ import com.example.model.CitySearchResult
 import com.example.model.LauncherSettings
 import com.example.model.LiveNotification
 import com.example.model.PinnedTileConfig
+import com.example.model.TileFolder
 import com.example.model.WeatherUiState
+import com.example.model.folderPackageId
 import com.example.service.NotificationStore
 import com.example.service.TestReplyReceiver
 import kotlinx.coroutines.Dispatchers
@@ -82,18 +84,33 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         initialValue = emptyList()
     )
 
+    val linkedGalleryFolders: StateFlow<List<String>> = galleryRepo.linkedFoldersFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     private val _allApps = MutableStateFlow<List<AppEntry>>(emptyList())
     val allApps: StateFlow<List<AppEntry>> = _allApps.asStateFlow()
 
+    private val _isLoadingApps = MutableStateFlow(true)
+    val isLoadingApps: StateFlow<Boolean> = _isLoadingApps.asStateFlow()
+
     val settings: StateFlow<LauncherSettings> = prefsRepo.settingsFlow.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = LauncherSettings()
+        started = SharingStarted.Eagerly,
+        initialValue = prefsRepo.getCachedInitialSettings()
     )
 
     val pinnedTiles: StateFlow<List<PinnedTileConfig>> = prefsRepo.pinnedTilesFlow.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
+        initialValue = emptyList()
+    )
+
+    val folders: StateFlow<List<TileFolder>> = prefsRepo.foldersFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
         initialValue = emptyList()
     )
 
@@ -139,6 +156,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _expandedTilePackage = MutableStateFlow<String?>(null)
     val expandedTilePackage: StateFlow<String?> = _expandedTilePackage.asStateFlow()
 
+    private val _openFolderId = MutableStateFlow<String?>(null)
+    val openFolderId: StateFlow<String?> = _openFolderId.asStateFlow()
+
     private val _isAppDrawerOpen = MutableStateFlow(false)
     val isAppDrawerOpen: StateFlow<Boolean> = _isAppDrawerOpen.asStateFlow()
 
@@ -183,19 +203,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         observeWeatherLocation()
         refreshCallLogs()
         refreshSystemMetrics()
+        refreshGalleryFolders()
     }
 
     private fun loadAppsAndDefaults() {
         viewModelScope.launch {
+            _isLoadingApps.value = true
             val apps = appsRepo.loadAllApps()
             _allApps.value = apps
             prefsRepo.ensureDefaultPinnedTilesIfEmpty(apps)
+            _isLoadingApps.value = false
         }
     }
 
     fun refreshInstalledApps() {
         viewModelScope.launch {
             _allApps.value = appsRepo.loadAllApps()
+            _isLoadingApps.value = false
             _hasNotificationAccess.value =
                 NotificationStore.isNotificationAccessEnabled(getApplication())
         }
@@ -258,6 +282,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshNotificationPermissionState()
         refreshCallLogs()
         refreshSystemMetrics()
+        refreshGalleryFolders()
+        musicEngine.loadSavedMusicLibrary()
         if (awaitingExternalReturn) {
             awaitingExternalReturn = false
             _launchingPackage.value = null
@@ -401,6 +427,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun openApp(app: AppEntry) {
         if (_launchingPackage.value != null) return
         _expandedTilePackage.value = null
+        _openFolderId.value = null
         _isAppDrawerOpen.value = false
         viewModelScope.launch {
             prefsRepo.recordRecentApp(app.packageName)
@@ -426,6 +453,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun openBuiltInApp(id: BuiltInAppId) {
         _expandedTilePackage.value = null
+        _openFolderId.value = null
         _isAppDrawerOpen.value = false
         _activeBuiltInApp.value = id
         viewModelScope.launch { prefsRepo.recordRecentApp(id.packageId) }
@@ -435,10 +463,78 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _activeBuiltInApp.value = null
     }
 
+    fun openFolder(folderId: String?) {
+        _openFolderId.value = folderId
+        if (folderId != null) {
+            _expandedTilePackage.value = null
+            _isAppDrawerOpen.value = false
+            _isTopShadeOpen.value = false
+        }
+    }
+
+    fun createFolder(name: String, paletteId: String, appPackages: List<String>) {
+        if (appPackages.size < 3) {
+            showToast("Escolha pelo menos 3 apps para criar uma pasta")
+            return
+        }
+        viewModelScope.launch {
+            val id = "f_${System.currentTimeMillis()}"
+            val cleanName = name.trim().ifBlank { "Pasta" }
+            val folder = TileFolder(
+                id = id,
+                name = cleanName,
+                paletteId = paletteId.ifBlank { "orange" },
+                appPackages = appPackages.distinct()
+            )
+            val currentFolders = prefsRepo.foldersFlow.first()
+            prefsRepo.saveFolders(currentFolders + folder)
+
+            val currentTiles = prefsRepo.pinnedTilesFlow.first()
+            val pkgId = folderPackageId(id)
+            prefsRepo.savePinnedTiles(currentTiles + PinnedTileConfig(pkgId, folder.paletteId, false))
+            showToast("Pasta \"$cleanName\" criada!")
+        }
+    }
+
+    fun updateFolder(folderId: String, name: String, paletteId: String, appPackages: List<String>) {
+        if (appPackages.size < 3) {
+            showToast("A pasta precisa ter pelo menos 3 apps")
+            return
+        }
+        viewModelScope.launch {
+            val cleanName = name.trim().ifBlank { "Pasta" }
+            val currentFolders = prefsRepo.foldersFlow.first()
+            val updatedFolders = currentFolders.map { f ->
+                if (f.id == folderId) f.copy(name = cleanName, paletteId = paletteId, appPackages = appPackages.distinct()) else f
+            }
+            prefsRepo.saveFolders(updatedFolders)
+
+            val pkgId = folderPackageId(folderId)
+            val updatedTiles = prefsRepo.pinnedTilesFlow.first().map { tile ->
+                if (tile.packageName == pkgId) tile.copy(paletteId = paletteId) else tile
+            }
+            prefsRepo.savePinnedTiles(updatedTiles)
+            showToast("Pasta atualizada")
+        }
+    }
+
+    fun deleteFolder(folderId: String) {
+        viewModelScope.launch {
+            val pkgId = folderPackageId(folderId)
+            val currentFolders = prefsRepo.foldersFlow.first().filterNot { it.id == folderId }
+            prefsRepo.saveFolders(currentFolders)
+            val currentTiles = prefsRepo.pinnedTilesFlow.first().filterNot { it.packageName == pkgId }
+            prefsRepo.savePinnedTiles(currentTiles)
+            if (_openFolderId.value == folderId) _openFolderId.value = null
+            showToast("Pasta removida")
+        }
+    }
+
     fun setAppDrawerOpen(open: Boolean) {
         _isAppDrawerOpen.value = open
         if (open) {
             _expandedTilePackage.value = null
+            _openFolderId.value = null
             _isTopShadeOpen.value = false
         }
     }
@@ -448,6 +544,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (open) {
             _isAppDrawerOpen.value = false
             _expandedTilePackage.value = null
+            _openFolderId.value = null
+        }
+    }
+
+    fun clearAllNotifications() {
+        val count = NotificationStore.clearAllNotifications()
+        if (count > 0) {
+            showToast("Notificações limpas")
+        } else {
+            showToast("Notificações removíveis limpas")
         }
     }
 
@@ -507,6 +613,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 if (it.packageName == packageName) it.copy(paletteId = paletteId) else it
             }
             prefsRepo.savePinnedTiles(updated)
+            if (com.example.model.isFolderPackage(packageName)) {
+                val fid = com.example.model.folderIdFromPackage(packageName)
+                val updatedFolders = folders.first().map {
+                    if (it.id == fid) it.copy(paletteId = paletteId) else it
+                }
+                prefsRepo.saveFolders(updatedFolders)
+            }
         }
     }
 
@@ -561,9 +674,34 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun selectMusicTrack(index: Int) = musicEngine.playTrackAt(index)
     fun seekMusic(ms: Long) = musicEngine.seekTo(ms)
     fun addLocalMusicUris(uris: List<Uri>) = musicEngine.addLocalUris(uris)
+    fun connectMusicFolder(treeUri: Uri) {
+        musicEngine.connectMusicFolder(treeUri)
+        showToast("Pasta de músicas conectada!")
+    }
+    fun disconnectMusicFolder(treeUriStr: String) = musicEngine.disconnectMusicFolder(treeUriStr)
+    fun refreshMusicLibrary() = musicEngine.loadSavedMusicLibrary()
     fun toggleExternalMediaPlayPause() = musicEngine.toggleExternalPlayPause()
     fun externalMediaNext() = musicEngine.externalNext()
     fun externalMediaPrevious() = musicEngine.externalPrevious()
+
+    fun connectGalleryFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            val count = galleryRepo.connectPhotoFolder(treeUri)
+            showToast("Pasta conectada ($count fotos encontradas)")
+        }
+    }
+
+    fun disconnectGalleryFolder(treeUriStr: String) {
+        viewModelScope.launch {
+            galleryRepo.disconnectPhotoFolder(treeUriStr)
+        }
+    }
+
+    fun refreshGalleryFolders() {
+        viewModelScope.launch {
+            galleryRepo.refreshLinkedFolders()
+        }
+    }
 
     fun importGalleryUris(uris: List<Uri>) {
         viewModelScope.launch {

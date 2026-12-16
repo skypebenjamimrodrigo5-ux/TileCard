@@ -16,7 +16,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,20 +33,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Swipe
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -97,6 +98,8 @@ import kotlin.math.roundToInt
 @Composable
 fun WelcomeCardFlow(
     hasNotificationAccess: Boolean,
+    showTileLabels: Boolean,
+    onToggleShowTileLabels: (Boolean) -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onOpenDefaultHomeSettings: () -> Unit,
     onFinish: () -> Unit
@@ -116,10 +119,9 @@ fun WelcomeCardFlow(
             )
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(vertical = 18.dp)
+            .padding(vertical = 16.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top step indicator pills
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -151,22 +153,24 @@ fun WelcomeCardFlow(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // 3D Swiping Card Pager matching all other TileCard apps!
-            HorizontalPager(
+            // Vertical swipe-up card flow revealing style preference, gestures, and terms
+            VerticalPager(
                 state = pagerState,
-                contentPadding = PaddingValues(horizontal = 20.dp),
-                pageSpacing = 14.dp,
-                modifier = Modifier.weight(1f)
+                contentPadding = PaddingValues(vertical = 4.dp),
+                pageSpacing = 12.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 20.dp)
             ) { page ->
                 val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            rotationY = pageOffset * -24f
-                            scaleY = 1f - (abs(pageOffset) * 0.06f).coerceAtMost(0.1f)
+                            rotationX = pageOffset * 16f
+                            scaleX = 1f - (abs(pageOffset) * 0.05f).coerceAtMost(0.1f)
                             cameraDistance = 16f * density.density
                         }
                 ) {
@@ -174,7 +178,9 @@ fun WelcomeCardFlow(
                         0 -> WelcomeHeroStep(
                             onNext = { scope.launch { pagerState.animateScrollToPage(1) } }
                         )
-                        1 -> WelcomeInteractiveDemoStep(
+                        1 -> WelcomeTileStyleAndGesturesStep(
+                            showTileLabels = showTileLabels,
+                            onToggleShowTileLabels = onToggleShowTileLabels,
                             onNext = { scope.launch { pagerState.animateScrollToPage(2) } }
                         )
                         else -> WelcomeTermsAndPermissionsStep(
@@ -278,8 +284,8 @@ private fun WelcomeHeroStep(onNext: () -> Unit) {
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-                        Text("música & clima", fontFamily = accentFont, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
-                        Text("Apps próprios no estilo cartão, com som ao vivo e previsão em tempo real.", fontSize = 12.sp, lineHeight = 16.sp, color = Color.White.copy(alpha = 0.9f))
+                        Text("música & fotos", fontFamily = accentFont, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                        Text("Conecte suas pastas do aparelho e tenha player, álbuns e galeria ao vivo.", fontSize = 12.sp, lineHeight = 16.sp, color = Color.White.copy(alpha = 0.9f))
                     }
                 }
 
@@ -292,18 +298,18 @@ private fun WelcomeHeroStep(onNext: () -> Unit) {
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Rounded.Call, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
-                        Text("registros & mais", fontFamily = accentFont, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
-                        Text("Histórico de ligações, relógio, calculadora e ajustes completos.", fontSize = 12.sp, lineHeight = 16.sp, color = Color.White.copy(alpha = 0.9f))
+                        Text("notas & pastas", fontFamily = accentFont, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                        Text("Notas offline instantâneas, histórico de ligações e pastas animadas.", fontSize = 12.sp, lineHeight = 16.sp, color = Color.White.copy(alpha = 0.9f))
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        SwipeToContinueCard(
-            label = "arraste o cartão para ver os gestos",
-            hint = "ou deslize a tela para o lado",
+        SwipeUpToContinueCard(
+            label = "arraste para cima para continuar",
+            hint = "ou toque para configurar o visual dos ícones",
             gradientColors = listOf(PinkMagentaStart, PinkMagentaEnd),
             testTag = "welcome_swipe_card",
             onConfirmed = onNext
@@ -312,17 +318,13 @@ private fun WelcomeHeroStep(onNext: () -> Unit) {
 }
 
 @Composable
-private fun WelcomeInteractiveDemoStep(onNext: () -> Unit) {
+private fun WelcomeTileStyleAndGesturesStep(
+    showTileLabels: Boolean,
+    onToggleShowTileLabels: (Boolean) -> Unit,
+    onNext: () -> Unit
+) {
     val accentFont = LocalLauncherAccentFont.current
     val displayFont = LocalLauncherDisplayFont.current
-    val infinite = rememberInfiniteTransition(label = "demo_flip")
-    val demoTilt by infinite.animateFloat(
-        initialValue = -14f,
-        targetValue = 14f,
-        animationSpec = infiniteRepeatable(tween(1900, easing = LinearEasing), RepeatMode.Reverse),
-        label = "demo_tilt"
-    )
-    val density = LocalDensity.current
 
     Column(
         modifier = Modifier
@@ -330,7 +332,7 @@ private fun WelcomeInteractiveDemoStep(onNext: () -> Unit) {
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -338,62 +340,109 @@ private fun WelcomeInteractiveDemoStep(onNext: () -> Unit) {
                     .background(Color(0xFF222531))
                     .padding(20.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Rounded.Swipe, contentDescription = null, tint = PinkMagentaStart)
-                        Text("gestos em 3D", fontFamily = accentFont, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = "• Toque 1x no tile: abre o app direto.\n" +
-                            "• Segure e arraste de leve: prévia elástica em blob das notificações.\n" +
-                            "• Arraste até o fim: gira e centraliza o cartão de recentes para responder sem sair do Launcher!",
-                        fontFamily = displayFont,
+                        text = "nome nos cartões?",
+                        fontFamily = accentFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Escolha como quer ver os apps na tela inicial (você pode mudar depois nos Ajustes):",
+                        fontSize = 13.sp,
+                        color = Color.White.copy(alpha = 0.8f)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Option 1: Show app labels (Classic readable)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(
+                                    if (showTileLabels) Brush.linearGradient(listOf(RoyalBlueStart, RoyalBlueEnd))
+                                    else Brush.linearGradient(listOf(Color(0xFF2B2F3D), Color(0xFF2B2F3D)))
+                                )
+                                .border(
+                                    width = if (showTileLabels) 2.dp else 1.dp,
+                                    color = if (showTileLabels) Color.White else Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(20.dp)
+                                )
+                                .clickable { onToggleShowTileLabels(true) }
+                                .padding(14.dp)
+                                .testTag("welcome_labels_on_card")
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                Text("Com nomes", fontFamily = displayFont, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
+                                Text("Nome grande e legível embaixo de cada tile", fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f))
+                            }
+                        }
+
+                        // Option 2: Icon only (Original design)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(
+                                    if (!showTileLabels) Brush.linearGradient(listOf(PinkMagentaStart, PinkMagentaEnd))
+                                    else Brush.linearGradient(listOf(Color(0xFF2B2F3D), Color(0xFF2B2F3D)))
+                                )
+                                .border(
+                                    width = if (!showTileLabels) 2.dp else 1.dp,
+                                    color = if (!showTileLabels) Color.White else Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(20.dp)
+                                )
+                                .clickable { onToggleShowTileLabels(false) }
+                                .padding(14.dp)
+                                .testTag("welcome_labels_off_card")
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.VisibilityOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                                Text("Só ícones", fontFamily = displayFont, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color.White)
+                                Text("Visual limpo estilo design original sem texto", fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF1E222E))
+                    .padding(18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "dicas rápidas",
+                        fontFamily = accentFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = PinkMagentaStart
+                    )
+                    Text(
+                        text = "• Arraste qualquer cartão para o lado para ver notificações ou resumo do app.\n" +
+                            "• Segure no espaço vazio abaixo dos tiles para criar pastas laranjas animadas.\n" +
+                            "• Puxe o topo para ver notificações e arraste mais uma vez para controles rápidos.",
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                         color = Color.White.copy(alpha = 0.88f)
                     )
                 }
             }
-
-            // Animated Mini Live Tile Demo Card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(172.dp)
-                    .graphicsLayer {
-                        rotationY = demoTilt
-                        cameraDistance = 14f * density.density
-                    }
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(Brush.linearGradient(listOf(RoyalBlueStart, RoyalBlueEnd)))
-                    .padding(20.dp)
-            ) {
-                Text(
-                    text = "3",
-                    fontFamily = displayFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 96.sp,
-                    color = Color.White.copy(alpha = 0.2f),
-                    modifier = Modifier.align(Alignment.CenterStart)
-                )
-                Icon(
-                    imageVector = Icons.Rounded.NotificationsActive,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(38.dp).align(Alignment.TopEnd)
-                )
-                Column(modifier = Modifier.align(Alignment.BottomEnd), horizontalAlignment = Alignment.End) {
-                    Text("Cartão Interativo 3D", fontFamily = displayFont, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
-                    Text("Arraste qualquer tile lateralmente", fontFamily = accentFont, fontSize = 12.sp, color = Color.White.copy(alpha = 0.86f))
-                }
-            }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        SwipeToContinueCard(
-            label = "continuar para permissões",
-            hint = "deslize o cartão para a direita",
+        SwipeUpToContinueCard(
+            label = "arraste para cima: ver termos",
+            hint = "último passo para abrir o launcher",
             gradientColors = listOf(RoyalBlueStart, RoyalBlueEnd),
             testTag = "welcome_demo_swipe_card",
             onConfirmed = onNext
@@ -417,15 +466,15 @@ private fun WelcomeTermsAndPermissionsStep(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color(0xFF222531))
-                    .padding(20.dp)
+                    .padding(18.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -440,11 +489,11 @@ private fun WelcomeTermsAndPermissionsStep(
                         )
                     }
                     Text(
-                        text = "• Seus apps, notificações e preferências ficam exclusivamente no seu aparelho.\n" +
-                            "• O acesso às notificações exibe mensagens nos Live Tiles e permite respostas rápidas.\n" +
-                            "• O app de Clima consulta apenas a cidade escolhida via Open-Meteo.",
+                        text = "• Seus apps, notas, pastas e notificações ficam 100% no seu aparelho.\n" +
+                            "• Suas pastas de Música e Galeria usam acesso seguro do Android somente onde você escolher.\n" +
+                            "• O app de Clima consulta apenas a cidade configurada via Open-Meteo.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.82f),
+                        color = Color.White.copy(alpha = 0.84f),
                         lineHeight = 19.sp
                     )
                 }
@@ -461,7 +510,7 @@ private fun WelcomeTermsAndPermissionsStep(
                         )
                     )
                     .clickable(onClick = onOpenNotificationSettings)
-                    .padding(18.dp)
+                    .padding(16.dp)
                     .testTag("welcome_notification_perm_card")
             ) {
                 Row(
@@ -477,7 +526,7 @@ private fun WelcomeTermsAndPermissionsStep(
                             fontSize = 15.sp,
                             color = Color.White
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = if (hasNotificationAccess) {
                                 "Tudo pronto! Suas mensagens aparecerão nos cartões."
@@ -503,7 +552,7 @@ private fun WelcomeTermsAndPermissionsStep(
                     .clip(RoundedCornerShape(22.dp))
                     .background(Brush.linearGradient(listOf(SettingsIndigoStart, SettingsIndigoEnd)))
                     .clickable(onClick = onOpenDefaultHomeSettings)
-                    .padding(18.dp)
+                    .padding(16.dp)
                     .testTag("welcome_home_perm_card")
             ) {
                 Row(
@@ -519,7 +568,7 @@ private fun WelcomeTermsAndPermissionsStep(
                             fontSize = 15.sp,
                             color = Color.White
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = "Opcional: use o TileCard como tela inicial oficial do aparelho.",
                             fontSize = 12.sp,
@@ -531,12 +580,12 @@ private fun WelcomeTermsAndPermissionsStep(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SwipeToContinueCard(
-                label = "aceitar e abrir launcher",
-                hint = "arraste para entrar na sua tela inicial",
+            SwipeUpToContinueCard(
+                label = "arraste para cima e abrir",
+                hint = "aceitar termos e entrar no launcher",
                 gradientColors = listOf(WhatsAppGreenStart, WhatsAppGreenEnd),
                 testTag = "welcome_finish_swipe_card",
                 onConfirmed = onFinish
@@ -565,7 +614,7 @@ private fun WelcomeTermsAndPermissionsStep(
 }
 
 @Composable
-fun SwipeToContinueCard(
+fun SwipeUpToContinueCard(
     label: String,
     hint: String,
     gradientColors: List<Color>,
@@ -573,88 +622,97 @@ fun SwipeToContinueCard(
     onConfirmed: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
     val density = LocalDensity.current
     val accentFont = LocalLauncherAccentFont.current
+
+    val infinite = rememberInfiniteTransition(label = "swipe_up_hint")
+    val nudge by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = -6f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse),
+        label = "arrow_nudge"
+    )
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(82.dp)
+            .height(92.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(Color.White.copy(alpha = 0.08f))
             .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+            .clickable { onConfirmed() }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        scope.launch {
+                            if (offsetY.value < -36f) {
+                                offsetY.animateTo(-72f, spring(stiffness = Spring.StiffnessMediumLow))
+                                delay(70L)
+                                onConfirmed()
+                            } else {
+                                offsetY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+                            }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch { offsetY.animateTo(0f, spring()) }
+                    },
+                    onVerticalDrag = { _, dragAmount ->
+                        scope.launch {
+                            val next = (offsetY.value + dragAmount).coerceIn(-90f, 12f)
+                            offsetY.snapTo(next)
+                        }
+                    }
+                )
+            }
             .testTag(testTag)
     ) {
-        val maxDragPx = with(density) { (maxWidth - 78.dp).toPx() }.coerceAtLeast(100f)
-        val progress = (offsetX.value / maxDragPx).coerceIn(0f, 1f)
+        val progress = (-offsetY.value / 72f).coerceIn(0f, 1f)
 
-        Box(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp),
-            contentAlignment = Alignment.CenterEnd
+                .offset { IntOffset(0, offsetY.value.roundToInt()) }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(horizontalAlignment = Alignment.End) {
+            Box(
+                modifier = Modifier
+                    .size(62.dp)
+                    .graphicsLayer {
+                        rotationX = progress * 20f
+                        cameraDistance = 12f * density.density
+                    }
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.linearGradient(gradientColors)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = label,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .graphicsLayer { translationY = nudge }
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = label,
                     fontFamily = accentFont,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    color = Color.White.copy(alpha = 0.9f - progress * 0.4f)
+                    fontSize = 14.sp,
+                    color = Color.White
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = hint,
                     fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.6f)
+                    color = Color.White.copy(alpha = 0.68f)
                 )
             }
-        }
-
-        Box(
-            modifier = Modifier
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
-                .padding(7.dp)
-                .size(68.dp)
-                .graphicsLayer {
-                    rotationY = progress * 24f
-                    cameraDistance = 12f * density.density
-                }
-                .clip(RoundedCornerShape(18.dp))
-                .background(Brush.linearGradient(gradientColors))
-                .clickable { onConfirmed() }
-                .pointerInput(maxDragPx) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            scope.launch {
-                                if (offsetX.value > maxDragPx * 0.55f) {
-                                    offsetX.animateTo(maxDragPx, spring(stiffness = Spring.StiffnessMediumLow))
-                                    delay(90L)
-                                    onConfirmed()
-                                } else {
-                                    offsetX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch { offsetX.animateTo(0f, spring()) }
-                        },
-                        onHorizontalDrag = { _, dragAmount ->
-                            scope.launch {
-                                val next = (offsetX.value + dragAmount).coerceIn(0f, maxDragPx)
-                                offsetX.snapTo(next)
-                            }
-                        }
-                    )
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = label,
-                tint = Color.White,
-                modifier = Modifier.size(28.dp)
-            )
         }
     }
 }

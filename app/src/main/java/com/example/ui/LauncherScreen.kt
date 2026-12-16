@@ -4,16 +4,24 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,9 +35,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -61,13 +71,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.AppEntry
 import com.example.model.BuiltInAppId
+import com.example.model.LauncherBackgroundMode
 import com.example.model.LauncherIconTheme
 import com.example.model.PinnedTileConfig
+import com.example.model.TileFolder
+import com.example.model.folderIdFromPackage
+import com.example.model.isFolderPackage
 import com.example.ui.apps.CalculatorCardApp
 import com.example.ui.apps.CallLogCardApp
 import com.example.ui.apps.ClockCardApp
@@ -79,16 +95,38 @@ import com.example.ui.apps.SystemPulseCardApp
 import com.example.ui.apps.WeatherCardApp
 import com.example.ui.components.AppDrawerOverlay
 import com.example.ui.components.CenteredExpandedLiveCardOverlay
+import com.example.ui.components.CreateFolderPromptDialog
+import com.example.ui.components.ExpandedFolderOverlay
+import com.example.ui.components.FolderEditorDialog
+import com.example.ui.components.FolderLiveTileCard
 import com.example.ui.components.LiveTileCard
 import com.example.ui.components.MetroStatusBar
 import com.example.ui.components.TileCustomizationDialog
 import com.example.ui.components.TopNotificationShadeOverlay
 import com.example.ui.components.WelcomeCardFlow
-import com.example.ui.theme.FrostedGrayBar
 import com.example.ui.theme.LocalLauncherAccentFont
+import com.example.ui.theme.RoyalBlueEnd
+import com.example.ui.theme.RoyalBlueStart
 import com.example.ui.theme.TileCardTheme
 import com.example.ui.viewmodel.LauncherViewModel
+import kotlin.math.roundToInt
 
+private sealed interface HomeGridItem {
+    val config: PinnedTileConfig
+
+    data class AppTile(
+        val app: AppEntry,
+        override val config: PinnedTileConfig
+    ) : HomeGridItem
+
+    data class FolderTile(
+        val folder: TileFolder,
+        val folderApps: List<AppEntry>,
+        override val config: PinnedTileConfig
+    ) : HomeGridItem
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TileCardLauncherRoot(
     viewModel: LauncherViewModel,
@@ -97,7 +135,10 @@ fun TileCardLauncherRoot(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val allApps by viewModel.allApps.collectAsStateWithLifecycle()
+    val isLoadingApps by viewModel.isLoadingApps.collectAsStateWithLifecycle()
     val pinnedTiles by viewModel.pinnedTiles.collectAsStateWithLifecycle()
+    val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val openFolderId by viewModel.openFolderId.collectAsStateWithLifecycle()
     val recentPackages by viewModel.recentPackages.collectAsStateWithLifecycle()
     val notificationsByPkg by viewModel.notificationsByPackage.collectAsStateWithLifecycle()
     val allNotifications by viewModel.notifications.collectAsStateWithLifecycle()
@@ -107,6 +148,7 @@ fun TileCardLauncherRoot(
     val recentCalls by viewModel.recentCalls.collectAsStateWithLifecycle()
     val hasCallLogPermission by viewModel.hasCallLogPermission.collectAsStateWithLifecycle()
     val galleryPhotos by viewModel.galleryPhotos.collectAsStateWithLifecycle()
+    val linkedGalleryFolders by viewModel.linkedGalleryFolders.collectAsStateWithLifecycle()
     val clockText by viewModel.clockText.collectAsStateWithLifecycle()
     val weatherState by viewModel.weatherState.collectAsStateWithLifecycle()
     val musicState by viewModel.musicState.collectAsStateWithLifecycle()
@@ -135,6 +177,10 @@ fun TileCardLauncherRoot(
         if (!settings.hasCompletedOnboarding) {
             WelcomeCardFlow(
                 hasNotificationAccess = hasNotifAccess,
+                showTileLabels = settings.showTileLabels,
+                onToggleShowTileLabels = { show ->
+                    viewModel.updateSettings { it.copy(showTileLabels = show) }
+                },
                 onOpenNotificationSettings = onOpenNotificationSettings,
                 onOpenDefaultHomeSettings = onOpenDefaultHomeSettings,
                 onFinish = { viewModel.completeOnboarding() }
@@ -143,11 +189,15 @@ fun TileCardLauncherRoot(
         }
 
         val appsByPkg = remember(allApps) { allApps.associateBy { it.packageName } }
+        val foldersById = remember(folders) { folders.associateBy { it.id } }
         val pinnedSet = remember(pinnedTiles) { pinnedTiles.map { it.packageName }.toSet() }
         val useWhiteIcons = settings.iconTheme == LauncherIconTheme.WHITE_METRO
         val isMusicActive = musicState.isPlaying || (musicState.externalMedia?.isPlaying == true)
         var lastSwipeDir by remember { mutableFloatStateOf(1f) }
-        var customizingTile by remember { mutableStateOf<Pair<AppEntry, PinnedTileConfig>?>(null) }
+        var customizingPackage by remember { mutableStateOf<String?>(null) }
+        var showCreateFolderPrompt by remember { mutableStateOf(false) }
+        var folderEditorTarget by remember { mutableStateOf<TileFolder?>(null) }
+        var isFolderEditorVisible by remember { mutableStateOf(false) }
 
         val density = LocalDensity.current
         val isHomeTurnstileAway = activeBuiltIn != null || launchingPackage != null
@@ -177,9 +227,20 @@ fun TileCardLauncherRoot(
             }
         }
 
+        val rootScaffoldBg = when (settings.backgroundMode) {
+            LauncherBackgroundMode.DEVICE_WALLPAPER -> Color.Transparent
+            LauncherBackgroundMode.CUSTOM_COLOR -> Color(settings.customBackgroundColorArgb)
+            LauncherBackgroundMode.THEME_DEFAULT -> MaterialTheme.colorScheme.background
+        }
+        val homeSurfaceBg = when (settings.backgroundMode) {
+            LauncherBackgroundMode.DEVICE_WALLPAPER -> Color.Black.copy(alpha = settings.wallpaperDimAlpha)
+            LauncherBackgroundMode.CUSTOM_COLOR -> Color(settings.customBackgroundColorArgb)
+            LauncherBackgroundMode.THEME_DEFAULT -> MaterialTheme.colorScheme.background
+        }
+
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            containerColor = MaterialTheme.colorScheme.background
+            containerColor = rootScaffoldBg
         ) { _ ->
             Box(modifier = Modifier.fillMaxSize()) {
                 // Main Live Tiles Home Surface with Windows Phone 3D Turnstile Enter/Return
@@ -187,7 +248,7 @@ fun TileCardLauncherRoot(
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
+                        .background(homeSurfaceBg)
                         .graphicsLayer {
                             if (turnstileVal > 0.001f) {
                                 transformOrigin = TransformOrigin(0f, 0.5f)
@@ -229,16 +290,27 @@ fun TileCardLauncherRoot(
                             Spacer(modifier = Modifier.height(10.dp))
                         }
 
-                        val resolvedTiles = remember(pinnedTiles, appsByPkg) {
+                        val resolvedHomeItems = remember(pinnedTiles, appsByPkg, foldersById) {
                             pinnedTiles.mapNotNull { cfg ->
-                                appsByPkg[cfg.packageName]?.let { app -> app to cfg }
+                                if (isFolderPackage(cfg.packageName)) {
+                                    val fid = folderIdFromPackage(cfg.packageName)
+                                    val folder = foldersById[fid]
+                                    if (folder != null) {
+                                        val fApps = folder.appPackages.mapNotNull { appsByPkg[it] }
+                                        HomeGridItem.FolderTile(folder, fApps, cfg)
+                                    } else null
+                                } else {
+                                    appsByPkg[cfg.packageName]?.let { app ->
+                                        HomeGridItem.AppTile(app, cfg)
+                                    }
+                                }
                             }
                         }
 
-                        val tileColumnMap = remember(resolvedTiles, effectiveColumns) {
+                        val tileColumnMap = remember(resolvedHomeItems, effectiveColumns) {
                             var col = 0
-                            resolvedTiles.associate { (app, cfg) ->
-                                val assigned = if (cfg.isWide) {
+                            resolvedHomeItems.associate { item ->
+                                val assigned = if (item.config.isWide) {
                                     col = 0
                                     0
                                 } else {
@@ -246,65 +318,116 @@ fun TileCardLauncherRoot(
                                     col = (col + 1) % effectiveColumns
                                     c
                                 }
-                                app.packageName to assigned
+                                item.config.packageName to assigned
                             }
                         }
 
                         val sidePadding = if (settings.edgeDockedTiles) 0.dp else 18.dp
 
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(effectiveColumns),
-                            modifier = Modifier
-                                .weight(1f)
-                                .widthIn(max = 680.dp)
-                                .testTag("live_tiles_grid"),
-                            contentPadding = PaddingValues(
-                                start = sidePadding,
-                                end = sidePadding,
-                                top = 8.dp,
-                                bottom = 20.dp
-                            ),
-                            horizontalArrangement = Arrangement.spacedBy(settings.tileSpacingDp.dp),
-                            verticalArrangement = Arrangement.spacedBy(settings.tileSpacingDp.dp)
-                        ) {
-                            itemsIndexed(
-                                items = resolvedTiles,
-                                key = { _, pair -> pair.first.packageName },
-                                span = { _, pair ->
-                                    if (pair.second.isWide) GridItemSpan(maxLineSpan) else GridItemSpan(1)
+                        if (isLoadingApps && resolvedHomeItems.isEmpty()) {
+                            LauncherLoadingMiniCard(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                            )
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(effectiveColumns),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .widthIn(max = 680.dp)
+                                    .testTag("live_tiles_grid"),
+                                contentPadding = PaddingValues(
+                                    start = sidePadding,
+                                    end = sidePadding,
+                                    top = 8.dp,
+                                    bottom = 20.dp
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(settings.tileSpacingDp.dp),
+                                verticalArrangement = Arrangement.spacedBy(settings.tileSpacingDp.dp)
+                            ) {
+                                itemsIndexed(
+                                    items = resolvedHomeItems,
+                                    key = { _, item -> item.config.packageName },
+                                    span = { _, item ->
+                                        if (item.config.isWide) GridItemSpan(maxLineSpan) else GridItemSpan(1)
+                                    }
+                                ) { _, item ->
+                                    val visualCol = tileColumnMap[item.config.packageName] ?: 0
+                                    when (item) {
+                                        is HomeGridItem.AppTile -> {
+                                            val app = item.app
+                                            val cfg = item.config
+                                            val appNotifs = notificationsByPkg[app.packageName].orEmpty()
+                                            LiveTileCard(
+                                                app = app,
+                                                config = cfg,
+                                                notifications = appNotifs,
+                                                weatherState = weatherState,
+                                                musicState = musicState,
+                                                settings = settings,
+                                                clockText = clockText,
+                                                batteryPercent = battery.percent,
+                                                recentCalls = recentCalls,
+                                                galleryPhotos = galleryPhotos,
+                                                columnIndex = visualCol,
+                                                totalColumns = effectiveColumns,
+                                                onTapOpenApp = { viewModel.openApp(app) },
+                                                onSwipeExpandCard = { dir ->
+                                                    lastSwipeDir = dir
+                                                    viewModel.expandTileCard(app.packageName)
+                                                },
+                                                onLongPressCustomize = { customizingPackage = app.packageName },
+                                                isLaunching = launchingPackage == app.packageName,
+                                                modifier = Modifier.animateItem(
+                                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                    placementSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow
+                                                    )
+                                                )
+                                            )
+                                        }
+                                        is HomeGridItem.FolderTile -> {
+                                            FolderLiveTileCard(
+                                                folder = item.folder,
+                                                folderApps = item.folderApps,
+                                                config = item.config,
+                                                settings = settings,
+                                                columnIndex = visualCol,
+                                                totalColumns = effectiveColumns,
+                                                onTapOpenFolder = { viewModel.openFolder(item.folder.id) },
+                                                onLongPressCustomize = { customizingPackage = item.config.packageName },
+                                                modifier = Modifier.animateItem(
+                                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                    placementSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                                        stiffness = Spring.StiffnessMediumLow
+                                                    )
+                                                )
+                                            )
+                                        }
+                                    }
                                 }
-                            ) { _, (app, cfg) ->
-                                val appNotifs = notificationsByPkg[app.packageName].orEmpty()
-                                val visualCol = tileColumnMap[app.packageName] ?: 0
 
-                                LiveTileCard(
-                                    app = app,
-                                    config = cfg,
-                                    notifications = appNotifs,
-                                    weatherState = weatherState,
-                                    musicState = musicState,
-                                    settings = settings,
-                                    clockText = clockText,
-                                    batteryPercent = battery.percent,
-                                    recentCalls = recentCalls,
-                                    galleryPhotos = galleryPhotos,
-                                    columnIndex = visualCol,
-                                    totalColumns = effectiveColumns,
-                                    onTapOpenApp = { viewModel.openApp(app) },
-                                    onSwipeExpandCard = { dir ->
-                                        lastSwipeDir = dir
-                                        viewModel.expandTileCard(app.packageName)
-                                    },
-                                    onLongPressCustomize = { customizingTile = app to cfg },
-                                    isLaunching = launchingPackage == app.packageName,
-                                    modifier = Modifier.animateItem(
-                                        fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                        placementSpec = spring(
-                                            dampingRatio = Spring.DampingRatioLowBouncy,
-                                            stiffness = Spring.StiffnessMediumLow
-                                        )
+                                // Empty space below tiles: long-press to create a new Folder!
+                                item(
+                                    key = "empty_folder_drop_zone",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(170.dp)
+                                            .combinedClickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                onClick = {},
+                                                onLongClick = { showCreateFolderPrompt = true }
+                                            )
+                                            .testTag("empty_home_space_zone")
                                     )
-                                )
+                                }
                             }
                         }
 
@@ -357,6 +480,30 @@ fun TileCardLauncherRoot(
                     )
                 }
 
+                // Expanded Folder Overlay
+                val activeFolder = remember(openFolderId, foldersById) {
+                    openFolderId?.let { foldersById[it] }
+                }
+                if (activeFolder != null) {
+                    val activeFolderApps = remember(activeFolder, appsByPkg) {
+                        activeFolder.appPackages.mapNotNull { appsByPkg[it] }
+                    }
+                    ExpandedFolderOverlay(
+                        folder = activeFolder,
+                        folderApps = activeFolderApps,
+                        useWhiteIcons = useWhiteIcons,
+                        flipIntensity = settings.flipIntensity,
+                        edgeDocked = settings.edgeDockedTiles,
+                        onDismissFinished = { viewModel.openFolder(null) },
+                        onOpenApp = { viewModel.openApp(it) },
+                        onEditFolder = {
+                            viewModel.openFolder(null)
+                            folderEditorTarget = activeFolder
+                            isFolderEditorVisible = true
+                        }
+                    )
+                }
+
                 // Frosted Glass App Drawer Overlay
                 AppDrawerOverlay(
                     visible = isDrawerOpen,
@@ -381,6 +528,7 @@ fun TileCardLauncherRoot(
                         useWhiteIcons = useWhiteIcons,
                         flipIntensity = settings.flipIntensity,
                         onDismissFinished = { viewModel.setTopShadeOpen(false) },
+                        onClearAllNotifications = { viewModel.clearAllNotifications() },
                         onOpenSettings = { viewModel.openBuiltInApp(BuiltInAppId.SETTINGS) },
                         onOpenNotificationSettings = onOpenNotificationSettings,
                         onOpenMusicApp = { viewModel.openBuiltInApp(BuiltInAppId.MUSIC) },
@@ -457,6 +605,9 @@ fun TileCardLauncherRoot(
                                     onSelectTrack = { viewModel.selectMusicTrack(it) },
                                     onSeek = { viewModel.seekMusic(it) },
                                     onAddLocalAudio = { viewModel.addLocalMusicUris(it) },
+                                    onConnectMusicFolder = { viewModel.connectMusicFolder(it) },
+                                    onDisconnectMusicFolder = { viewModel.disconnectMusicFolder(it) },
+                                    onRefreshLibrary = { viewModel.refreshMusicLibrary() },
                                     onExternalPlayPause = { viewModel.toggleExternalMediaPlayPause() },
                                     onExternalNext = { viewModel.externalMediaNext() },
                                     onExternalPrevious = { viewModel.externalMediaPrevious() },
@@ -471,6 +622,10 @@ fun TileCardLauncherRoot(
                                 )
                                 BuiltInAppId.GALLERY -> GalleryCardApp(
                                     photos = galleryPhotos,
+                                    linkedFolders = linkedGalleryFolders,
+                                    onConnectPhotoFolder = { viewModel.connectGalleryFolder(it) },
+                                    onDisconnectPhotoFolder = { viewModel.disconnectGalleryFolder(it) },
+                                    onRefreshFolders = { viewModel.refreshGalleryFolders() },
                                     onImportUris = { viewModel.importGalleryUris(it) },
                                     onToggleFavorite = { viewModel.toggleGalleryFavorite(it) },
                                     onDeletePhoto = { viewModel.deleteGalleryPhoto(it) },
@@ -501,23 +656,143 @@ fun TileCardLauncherRoot(
                     }
                 }
 
-                // Long-press Tile Customization Dialog
-                customizingTile?.let { (app, _) ->
-                    val latestCfg = pinnedTiles.firstOrNull { it.packageName == app.packageName }
+                // Long-press Tile or Folder Customization Dialog
+                customizingPackage?.let { pkg ->
+                    val latestCfg = pinnedTiles.firstOrNull { it.packageName == pkg }
                     if (latestCfg != null) {
-                        TileCustomizationDialog(
-                            app = app,
-                            config = latestCfg,
-                            onDismiss = { customizingTile = null },
-                            onSelectPalette = { paletteId -> viewModel.updateTilePalette(app.packageName, paletteId) },
-                            onToggleWide = { viewModel.toggleTileWide(app.packageName) },
-                            onMoveEarlier = { viewModel.moveTile(app.packageName, -1) },
-                            onMoveLater = { viewModel.moveTile(app.packageName, 1) },
-                            onUnpin = { viewModel.togglePinApp(app) }
-                        )
+                        if (isFolderPackage(pkg)) {
+                            val fid = folderIdFromPackage(pkg)
+                            val folder = foldersById[fid]
+                            if (folder != null) {
+                                val syntheticApp = AppEntry(
+                                    packageName = pkg,
+                                    label = folder.name,
+                                    defaultPaletteId = folder.paletteId
+                                )
+                                TileCustomizationDialog(
+                                    app = syntheticApp,
+                                    config = latestCfg,
+                                    isFolder = true,
+                                    onDismiss = { customizingPackage = null },
+                                    onSelectPalette = { paletteId -> viewModel.updateTilePalette(pkg, paletteId) },
+                                    onToggleWide = { viewModel.toggleTileWide(pkg) },
+                                    onMoveEarlier = { viewModel.moveTile(pkg, -1) },
+                                    onMoveLater = { viewModel.moveTile(pkg, 1) },
+                                    onUnpin = { viewModel.deleteFolder(folder.id) },
+                                    onEditFolderApps = {
+                                        customizingPackage = null
+                                        folderEditorTarget = folder
+                                        isFolderEditorVisible = true
+                                    }
+                                )
+                            }
+                        } else {
+                            val app = appsByPkg[pkg]
+                            if (app != null) {
+                                TileCustomizationDialog(
+                                    app = app,
+                                    config = latestCfg,
+                                    isFolder = false,
+                                    onDismiss = { customizingPackage = null },
+                                    onSelectPalette = { paletteId -> viewModel.updateTilePalette(pkg, paletteId) },
+                                    onToggleWide = { viewModel.toggleTileWide(pkg) },
+                                    onMoveEarlier = { viewModel.moveTile(pkg, -1) },
+                                    onMoveLater = { viewModel.moveTile(pkg, 1) },
+                                    onUnpin = { viewModel.togglePinApp(app) },
+                                    onCreateFolderFromHere = {
+                                        customizingPackage = null
+                                        folderEditorTarget = null
+                                        isFolderEditorVisible = true
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
+
+                if (showCreateFolderPrompt) {
+                    CreateFolderPromptDialog(
+                        onDismiss = { showCreateFolderPrompt = false },
+                        onConfirmCreate = {
+                            showCreateFolderPrompt = false
+                            folderEditorTarget = null
+                            isFolderEditorVisible = true
+                        }
+                    )
+                }
+
+                if (isFolderEditorVisible) {
+                    val editing = folderEditorTarget
+                    FolderEditorDialog(
+                        initialFolder = editing,
+                        allApps = allApps,
+                        onDismiss = { isFolderEditorVisible = false },
+                        onSave = { name, paletteId, appPackages ->
+                            if (editing == null) {
+                                viewModel.createFolder(name, paletteId, appPackages)
+                            } else {
+                                viewModel.updateFolder(editing.id, name, paletteId, appPackages)
+                            }
+                        },
+                        onDelete = editing?.let { target ->
+                            { viewModel.deleteFolder(target.id) }
+                        }
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun LauncherLoadingMiniCard(modifier: Modifier = Modifier) {
+    val accentFont = LocalLauncherAccentFont.current
+    val infiniteTransition = rememberInfiniteTransition(label = "launcher_loading_track")
+    val progress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "loading_mini_card_pos"
+    )
+    val density = LocalDensity.current
+
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .width(128.dp)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color.White.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val trackPx = with(density) { maxWidth.toPx() }
+                val cardPx = with(density) { 42.dp.toPx() }
+                val xOffset = (-cardPx + (trackPx + cardPx) * progress).roundToInt()
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(xOffset, 0) }
+                        .size(width = 42.dp, height = 16.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Brush.linearGradient(listOf(RoyalBlueStart, RoyalBlueEnd)))
+                )
+            }
+            Text(
+                text = "Carregando...",
+                fontFamily = accentFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                color = Color.White.copy(alpha = 0.88f)
+            )
         }
     }
 }
@@ -534,10 +809,15 @@ private fun BottomAppsHandleBar(onOpenDrawer: () -> Unit) {
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        FrostedGrayBar.copy(alpha = 0.88f),
-                        FrostedGrayBar.copy(alpha = 0.72f)
+                        Color(0x528E939E),
+                        Color(0x3D6E737D)
                     )
                 )
+            )
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
             )
             .navigationBarsPadding()
             .clickable(onClick = onOpenDrawer)
@@ -561,7 +841,7 @@ private fun BottomAppsHandleBar(onOpenDrawer: () -> Unit) {
                     .width(42.dp)
                     .height(4.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.55f))
+                    .background(Color.White.copy(alpha = 0.58f))
             )
             Spacer(modifier = Modifier.height(6.dp))
             Row(
@@ -571,8 +851,8 @@ private fun BottomAppsHandleBar(onOpenDrawer: () -> Unit) {
                 Text(
                     text = "apps",
                     fontFamily = accentFont,
-                    fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.82f)
+                    fontSize = 13.sp,
+                    color = Color.White.copy(alpha = 0.88f)
                 )
             }
         }

@@ -23,12 +23,14 @@ import com.example.model.LiveNotification
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 
 private data class NotificationActionHandle(
     val contentIntent: PendingIntent?,
     val replyAction: Notification.Action?,
-    val remoteInput: android.app.RemoteInput?
+    val remoteInput: android.app.RemoteInput?,
+    val isClearable: Boolean
 )
 
 object NotificationStore {
@@ -39,6 +41,11 @@ object NotificationStore {
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
     private val actionHandles = ConcurrentHashMap<String, NotificationActionHandle>()
+    private var serviceRef: WeakReference<LauncherNotificationListenerService>? = null
+
+    fun attachService(service: LauncherNotificationListenerService?) {
+        serviceRef = service?.let { WeakReference(it) }
+    }
 
     fun setConnected(connected: Boolean) {
         _isConnected.value = connected
@@ -60,9 +67,9 @@ object NotificationStore {
 
         sbns.sortedByDescending { it.postTime }.forEach { sbn ->
             val notification = sbn.notification ?: return@forEach
-            val isOngoingSystem = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 &&
-                (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
-            if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0 || isOngoingSystem) {
+            val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+            val isGroupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+            if (isGroupSummary || (isOngoing && isGroupSummary)) {
                 return@forEach
             }
 
@@ -102,11 +109,13 @@ object NotificationStore {
             }
 
             val key = sbn.key
+            val clearable = sbn.isClearable && !isOngoing
             activeKeys.add(key)
             actionHandles[key] = NotificationActionHandle(
                 contentIntent = notification.contentIntent,
                 replyAction = replyAction,
-                remoteInput = remoteInput
+                remoteInput = remoteInput,
+                isClearable = clearable
             )
 
             list.add(
@@ -127,6 +136,30 @@ object NotificationStore {
 
         actionHandles.keys.retainAll(activeKeys)
         _notifications.value = list
+    }
+
+    fun clearAllNotifications(): Int {
+        val service = serviceRef?.get()
+        val current = _notifications.value
+        var cleared = 0
+        if (service != null) {
+            current.forEach { item ->
+                val handle = actionHandles[item.key]
+                if (handle == null || handle.isClearable) {
+                    runCatching {
+                        service.cancelNotification(item.key)
+                        cleared++
+                    }
+                }
+            }
+        }
+        // Keep persistent/ongoing notifications, clear everything else immediately
+        val remaining = current.filter { item ->
+            val handle = actionHandles[item.key]
+            handle != null && !handle.isClearable
+        }
+        _notifications.value = remaining
+        return cleared
     }
 
     fun openNotification(key: String): Boolean {
@@ -170,8 +203,14 @@ object NotificationStore {
 }
 
 class LauncherNotificationListenerService : NotificationListenerService() {
+    override fun onCreate() {
+        super.onCreate()
+        NotificationStore.attachService(this)
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
+        NotificationStore.attachService(this)
         NotificationStore.setConnected(true)
         syncAll()
     }
@@ -179,6 +218,11 @@ class LauncherNotificationListenerService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         NotificationStore.setConnected(false)
+    }
+
+    override fun onDestroy() {
+        NotificationStore.attachService(null)
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {

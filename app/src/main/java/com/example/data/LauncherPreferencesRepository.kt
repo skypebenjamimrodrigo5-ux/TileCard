@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -8,13 +9,16 @@ import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppEntry
 import com.example.model.BuiltInAppId
+import com.example.model.LauncherBackgroundMode
 import com.example.model.LauncherIconTheme
 import com.example.model.LauncherSettings
 import com.example.model.PinnedTileConfig
+import com.example.model.TileFolder
 import com.example.ui.theme.LauncherThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -26,11 +30,17 @@ private val Context.launcherDataStore: DataStore<Preferences> by preferencesData
 
 class LauncherPreferencesRepository(private val context: Context) {
 
+    private val syncPrefs = context.getSharedPreferences("tilecard_sync_cache", Context.MODE_PRIVATE)
+
     private object Keys {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val BACKGROUND_MODE = stringPreferencesKey("background_mode")
+        val CUSTOM_BG_COLOR = longPreferencesKey("custom_bg_color")
+        val WALLPAPER_DIM = floatPreferencesKey("wallpaper_dim")
         val FONT_STYLE = stringPreferencesKey("font_style")
         val ICON_THEME = stringPreferencesKey("icon_theme")
+        val SHOW_TILE_LABELS = booleanPreferencesKey("show_tile_labels")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val CORNER_RADIUS = floatPreferencesKey("corner_radius")
         val TILE_SPACING = floatPreferencesKey("tile_spacing")
@@ -45,18 +55,49 @@ class LauncherPreferencesRepository(private val context: Context) {
         val WEATHER_LAT = doublePreferencesKey("weather_lat")
         val WEATHER_LON = doublePreferencesKey("weather_lon")
         val PINNED_TILES_RAW = stringPreferencesKey("pinned_tiles_raw")
+        val FOLDERS_RAW = stringPreferencesKey("folders_raw")
         val RECENT_APPS_RAW = stringPreferencesKey("recent_apps_raw")
         val MUSIC_PIN_MIGRATED = booleanPreferencesKey("music_pin_migrated")
         val CALL_LOG_PIN_MIGRATED = booleanPreferencesKey("call_log_pin_migrated")
         val NOTES_GALLERY_PIN_MIGRATED = booleanPreferencesKey("notes_gallery_pin_migrated")
     }
 
+    /**
+     * Synchronous snapshot used for StateFlow initialValue so WelcomeCardFlow
+     * never flashes for 1-2s when returning to the launcher.
+     */
+    fun getCachedInitialSettings(): LauncherSettings {
+        val onboardingDone = syncPrefs.getBoolean("onboarding_done", false)
+        val themeId = syncPrefs.getString("theme_mode", LauncherThemeMode.CHARCOAL.id)
+        val bgModeId = syncPrefs.getString("background_mode", LauncherBackgroundMode.THEME_DEFAULT.id)
+        val customBg = syncPrefs.getLong("custom_bg_color", 0xFF0E0F13L)
+        val wallpaperDim = syncPrefs.getFloat("wallpaper_dim", 0.42f)
+        val showLabels = syncPrefs.getBoolean("show_tile_labels", true)
+        return LauncherSettings(
+            hasCompletedOnboarding = onboardingDone,
+            themeMode = LauncherThemeMode.entries.firstOrNull { it.id == themeId } ?: LauncherThemeMode.CHARCOAL,
+            backgroundMode = LauncherBackgroundMode.entries.firstOrNull { it.id == bgModeId } ?: LauncherBackgroundMode.THEME_DEFAULT,
+            customBackgroundColorArgb = customBg,
+            wallpaperDimAlpha = wallpaperDim,
+            showTileLabels = showLabels
+        )
+    }
+
     val settingsFlow: Flow<LauncherSettings> = context.launcherDataStore.data.map { prefs ->
-        mapPrefsToSettings(prefs)
+        val mapped = mapPrefsToSettings(prefs)
+        // Keep sync cache updated in case onboarding was stored before this cache existed
+        if (mapped.hasCompletedOnboarding != syncPrefs.getBoolean("onboarding_done", false)) {
+            syncPrefs.edit().putBoolean("onboarding_done", mapped.hasCompletedOnboarding).apply()
+        }
+        mapped
     }
 
     val pinnedTilesFlow: Flow<List<PinnedTileConfig>> = context.launcherDataStore.data.map { prefs ->
         parsePinnedTiles(prefs[Keys.PINNED_TILES_RAW].orEmpty())
+    }
+
+    val foldersFlow: Flow<List<TileFolder>> = context.launcherDataStore.data.map { prefs ->
+        parseFolders(prefs[Keys.FOLDERS_RAW].orEmpty())
     }
 
     val recentAppsFlow: Flow<List<String>> = context.launcherDataStore.data.map { prefs ->
@@ -167,6 +208,15 @@ class LauncherPreferencesRepository(private val context: Context) {
         context.launcherDataStore.edit { it[Keys.PINNED_TILES_RAW] = encoded }
     }
 
+    suspend fun saveFolders(folders: List<TileFolder>) {
+        val encoded = folders.joinToString("\n") { folder ->
+            val nameB64 = Base64.encodeToString(folder.name.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val pkgs = folder.appPackages.joinToString(",")
+            "${folder.id}|$nameB64|${folder.paletteId}|$pkgs"
+        }
+        context.launcherDataStore.edit { it[Keys.FOLDERS_RAW] = encoded }
+    }
+
     suspend fun recordRecentApp(packageName: String) {
         context.launcherDataStore.edit { prefs ->
             val current = prefs[Keys.RECENT_APPS_RAW]
@@ -183,8 +233,12 @@ class LauncherPreferencesRepository(private val context: Context) {
             val next = transform(mapPrefsToSettings(prefs))
             prefs[Keys.ONBOARDING_DONE] = next.hasCompletedOnboarding
             prefs[Keys.THEME_MODE] = next.themeMode.id
+            prefs[Keys.BACKGROUND_MODE] = next.backgroundMode.id
+            prefs[Keys.CUSTOM_BG_COLOR] = next.customBackgroundColorArgb
+            prefs[Keys.WALLPAPER_DIM] = next.wallpaperDimAlpha
             prefs[Keys.FONT_STYLE] = next.fontStyle.id
             prefs[Keys.ICON_THEME] = next.iconTheme.id
+            prefs[Keys.SHOW_TILE_LABELS] = next.showTileLabels
             prefs[Keys.GRID_COLUMNS] = next.gridColumns
             prefs[Keys.CORNER_RADIUS] = next.tileCornerRadiusDp
             prefs[Keys.TILE_SPACING] = next.tileSpacingDp
@@ -198,6 +252,15 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.WEATHER_CITY] = next.weatherCityName
             prefs[Keys.WEATHER_LAT] = next.weatherLat
             prefs[Keys.WEATHER_LON] = next.weatherLon
+
+            syncPrefs.edit()
+                .putBoolean("onboarding_done", next.hasCompletedOnboarding)
+                .putString("theme_mode", next.themeMode.id)
+                .putString("background_mode", next.backgroundMode.id)
+                .putLong("custom_bg_color", next.customBackgroundColorArgb)
+                .putFloat("wallpaper_dim", next.wallpaperDimAlpha)
+                .putBoolean("show_tile_labels", next.showTileLabels)
+                .apply()
         }
     }
 
@@ -205,10 +268,15 @@ class LauncherPreferencesRepository(private val context: Context) {
         hasCompletedOnboarding = prefs[Keys.ONBOARDING_DONE] ?: false,
         themeMode = LauncherThemeMode.entries.firstOrNull { it.id == prefs[Keys.THEME_MODE] }
             ?: LauncherThemeMode.CHARCOAL,
+        backgroundMode = LauncherBackgroundMode.entries.firstOrNull { it.id == prefs[Keys.BACKGROUND_MODE] }
+            ?: LauncherBackgroundMode.THEME_DEFAULT,
+        customBackgroundColorArgb = prefs[Keys.CUSTOM_BG_COLOR] ?: 0xFF0E0F13L,
+        wallpaperDimAlpha = prefs[Keys.WALLPAPER_DIM] ?: 0.42f,
         fontStyle = com.example.ui.theme.LauncherFontStyle.entries.firstOrNull { it.id == prefs[Keys.FONT_STYLE] }
             ?: com.example.ui.theme.LauncherFontStyle.LAUNCHER_MONO,
         iconTheme = LauncherIconTheme.entries.firstOrNull { it.id == prefs[Keys.ICON_THEME] }
             ?: LauncherIconTheme.WHITE_METRO,
+        showTileLabels = prefs[Keys.SHOW_TILE_LABELS] ?: true,
         gridColumns = prefs[Keys.GRID_COLUMNS] ?: 2,
         tileCornerRadiusDp = prefs[Keys.CORNER_RADIUS] ?: 24f,
         tileSpacingDp = prefs[Keys.TILE_SPACING] ?: 26f,
@@ -233,6 +301,22 @@ class LauncherPreferencesRepository(private val context: Context) {
             val palette = parts.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
             val isWide = parts.getOrNull(2)?.toBooleanStrictOrNull() ?: false
             PinnedTileConfig(pkg, palette, isWide)
+        }
+    }
+
+    private fun parseFolders(raw: String): List<TileFolder> {
+        if (raw.isBlank()) return emptyList()
+        return raw.lines().mapNotNull { line ->
+            val parts = line.split("|")
+            if (parts.size < 4) return@mapNotNull null
+            val id = parts[0].trim()
+            if (id.isBlank()) return@mapNotNull null
+            val name = runCatching {
+                String(Base64.decode(parts[1], Base64.NO_WRAP), Charsets.UTF_8)
+            }.getOrDefault("Pasta").ifBlank { "Pasta" }
+            val paletteId = parts[2].trim().ifBlank { "orange" }
+            val apps = parts[3].split(",").map { it.trim() }.filter { it.isNotBlank() }
+            TileFolder(id = id, name = name, paletteId = paletteId, appPackages = apps)
         }
     }
 }

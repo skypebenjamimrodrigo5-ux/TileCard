@@ -80,8 +80,8 @@ fun AppDrawerOverlay(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + slideInVertically { it / 3 },
-        exit = fadeOut() + slideOutVertically { it / 3 }
+        enter = fadeIn(androidx.compose.animation.core.tween(240)) + slideInVertically { it / 5 },
+        exit = fadeOut(androidx.compose.animation.core.tween(200)) + slideOutVertically { it / 5 }
     ) {
         BackHandler(enabled = visible) { onClose() }
 
@@ -126,7 +126,15 @@ fun AppDrawerOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xD96D727A)) // Frosted smoky glass matching Screenshot 3
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0x9A161820),
+                            Color(0xAD1E222D),
+                            Color(0xBA14161D)
+                        )
+                    )
+                )
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .testTag("app_drawer_overlay")

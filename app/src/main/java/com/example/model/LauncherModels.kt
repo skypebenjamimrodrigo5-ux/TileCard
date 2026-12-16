@@ -6,6 +6,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import com.example.ui.theme.LauncherThemeMode
 import com.example.ui.theme.TilePalettes
 
+const val FOLDER_TILE_PREFIX = "folder:"
+
+fun isFolderPackage(packageName: String): Boolean = packageName.startsWith(FOLDER_TILE_PREFIX)
+
+fun folderPackageId(folderId: String): String = "$FOLDER_TILE_PREFIX$folderId"
+
+fun folderIdFromPackage(packageName: String): String = packageName.removePrefix(FOLDER_TILE_PREFIX)
+
 enum class BuiltInAppId(
     val packageId: String,
     val title: String,
@@ -13,10 +21,10 @@ enum class BuiltInAppId(
     val subtitle: String
 ) {
     WEATHER("builtin:weather", "Clima", "sky", "Previsão em tempo real"),
-    MUSIC("builtin:music", "Música", "music", "Player e sons ao vivo"),
+    MUSIC("builtin:music", "Música", "music", "Músicas do aparelho e player"),
     CALL_LOG("builtin:call_log", "Registros de telefone", "calllog", "Histórico de ligações"),
-    NOTES("builtin:notes", "Notas", "notes", "Anotações na nuvem"),
-    GALLERY("builtin:gallery", "Galeria", "gallery", "Suas fotos e álbuns"),
+    NOTES("builtin:notes", "Notas", "notes", "Anotações offline instantâneas"),
+    GALLERY("builtin:gallery", "Galeria", "gallery", "Suas fotos e pastas"),
     SETTINGS("builtin:settings", "Ajustes", "indigo", "Personalizar TileCard"),
     CLOCK("builtin:clock", "Relógio", "cyan", "Hora mundial e foco"),
     CALCULATOR("builtin:calculator", "Calculadora", "amber", "Cálculos rápidos"),
@@ -32,6 +40,16 @@ enum class LauncherIconTheme(
     ANDROID_ORIGINAL("android_original", "Ícones originais (Android)", "Cores oficiais de cada aplicativo")
 }
 
+enum class LauncherBackgroundMode(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    THEME_DEFAULT("theme_default", "Padrão do tema", "Preto OLED / Grafite / Azul Noite / Claro"),
+    DEVICE_WALLPAPER("device_wallpaper", "Papel de parede do aparelho", "Mostra seu papel de parede atual atrás dos cartões"),
+    CUSTOM_COLOR("custom_color", "Cor personalizada", "Escolha qualquer cor sólida para a tela inicial")
+}
+
 data class AppEntry(
     val packageName: String,
     val label: String,
@@ -41,6 +59,13 @@ data class AppEntry(
     val whiteIconBitmap: ImageBitmap? = null,
     val defaultPaletteId: String = "blue",
     val subtitle: String = ""
+)
+
+data class TileFolder(
+    val id: String,
+    val name: String,
+    val paletteId: String = "orange",
+    val appPackages: List<String> = emptyList()
 )
 
 data class PinnedTileConfig(
@@ -65,8 +90,12 @@ data class LiveNotification(
 data class LauncherSettings(
     val hasCompletedOnboarding: Boolean = false,
     val themeMode: LauncherThemeMode = LauncherThemeMode.CHARCOAL,
+    val backgroundMode: LauncherBackgroundMode = LauncherBackgroundMode.THEME_DEFAULT,
+    val customBackgroundColorArgb: Long = 0xFF0E0F13L,
+    val wallpaperDimAlpha: Float = 0.42f,
     val fontStyle: com.example.ui.theme.LauncherFontStyle = com.example.ui.theme.LauncherFontStyle.LAUNCHER_MONO,
     val iconTheme: LauncherIconTheme = LauncherIconTheme.WHITE_METRO,
+    val showTileLabels: Boolean = true,
     val gridColumns: Int = 2,
     val tileCornerRadiusDp: Float = 24f,
     val tileSpacingDp: Float = 26f,

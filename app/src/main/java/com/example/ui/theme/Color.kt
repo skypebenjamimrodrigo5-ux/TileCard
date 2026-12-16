@@ -57,6 +57,9 @@ val NotesAmberEnd = Color(0xFFD97706)
 val GalleryRoseStart = Color(0xFFEC4899)
 val GalleryRoseEnd = Color(0xFF8B5CF6)
 
+val FolderOrangeStart = Color(0xFFFF7A00)
+val FolderOrangeEnd = Color(0xFFEA580C)
+
 val BatteryGreenPill = Color(0xFF1EA33F)
 val FrostedGrayBar = Color(0xFFB5B8BE)
 
@@ -78,6 +81,7 @@ val TilePalettes = listOf(
     TilePalettePreset("pink", "Rosa Neon", PinkMagentaStart, PinkMagentaEnd),
     TilePalettePreset("green", "Verde Vivo", WhatsAppGreenStart, WhatsAppGreenEnd),
     TilePalettePreset("blue", "Azul Real", RoyalBlueStart, RoyalBlueEnd),
+    TilePalettePreset("orange", "Laranja Pasta", FolderOrangeStart, FolderOrangeEnd),
     TilePalettePreset("crimson", "Vermelho", CrimsonStart, CrimsonEnd),
     TilePalettePreset("carbon", "Carbono", CarbonStart, CarbonEnd),
     TilePalettePreset("indigo", "Índigo", SettingsIndigoStart, SettingsIndigoEnd),

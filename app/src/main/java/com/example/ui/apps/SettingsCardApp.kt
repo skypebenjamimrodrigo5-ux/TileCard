@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +21,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,7 +35,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -57,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.model.LauncherBackgroundMode
 import com.example.model.LauncherIconTheme
 import com.example.model.LauncherSettings
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -93,10 +99,10 @@ fun SettingsCardApp(
         if (granted) onTriggerTestNotification()
     }
 
-    val pagerState = rememberPagerState(pageCount = { 3 })
+    val pagerState = rememberPagerState(pageCount = { 4 })
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val tabs = listOf("visual", "live tiles", "sistema")
+    val tabs = listOf("visual", "fundo", "live tiles", "sistema")
 
     Box(
         modifier = Modifier
@@ -132,6 +138,7 @@ fun SettingsCardApp(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -143,6 +150,7 @@ fun SettingsCardApp(
                             .background(if (selected) Color.White else Color.White.copy(alpha = 0.2f))
                             .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .testTag("settings_tab_$label")
                     ) {
                         Text(
                             text = label,
@@ -180,7 +188,8 @@ fun SettingsCardApp(
                 ) {
                     when (page) {
                         0 -> AppearanceSettingsCard(settings = settings, onUpdate = onUpdateSettings)
-                        1 -> LiveTilesBehaviorCard(settings = settings, onUpdate = onUpdateSettings)
+                        1 -> BackgroundSettingsCard(settings = settings, onUpdate = onUpdateSettings)
+                        2 -> LiveTilesBehaviorCard(settings = settings, onUpdate = onUpdateSettings)
                         else -> SystemIntegrationCard(
                             hasNotificationAccess = hasNotificationAccess,
                             onOpenNotificationSettings = onOpenNotificationSettings,
@@ -207,6 +216,245 @@ fun SettingsCardApp(
 }
 
 @Composable
+private fun BackgroundSettingsCard(
+    settings: LauncherSettings,
+    onUpdate: ((LauncherSettings) -> LauncherSettings) -> Unit
+) {
+    val presetBgColors = listOf(
+        0xFF000000L to "Preto Puro",
+        0xFF0E0F13L to "Preto OLED",
+        0xFF1A1B20L to "Grafite",
+        0xFF0E1324L to "Azul Noite",
+        0xFF1F1035L to "Roxo Escuro",
+        0xFF0B2219L to "Verde Floresta",
+        0xFF2B0E17L to "Vinho",
+        0xFF0B2536L to "Azul Oceano",
+        0xFFE8ECF4L to "Cinza Claro"
+    )
+
+    val currentColorInt = settings.customBackgroundColorArgb.toInt()
+    val red = ((currentColorInt shr 16) and 0xFF).toFloat()
+    val green = ((currentColorInt shr 8) and 0xFF).toFloat()
+    val blue = (currentColorInt and 0xFF).toFloat()
+
+    fun updateRgb(r: Int, g: Int, b: Int) {
+        val argb = (0xFFL shl 24) or ((r.toLong() and 0xFFL) shl 16) or ((g.toLong() and 0xFFL) shl 8) or (b.toLong() and 0xFFL)
+        onUpdate { it.copy(backgroundMode = LauncherBackgroundMode.CUSTOM_COLOR, customBackgroundColorArgb = argb) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(Icons.Rounded.Wallpaper, contentDescription = null, tint = Color.White)
+            Text(
+                text = "plano de fundo",
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 20.sp,
+                color = Color.White
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LauncherBackgroundMode.entries.forEach { mode ->
+                val selected = settings.backgroundMode == mode
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.14f))
+                        .clickable { onUpdate { it.copy(backgroundMode = mode) } }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("bg_mode_${mode.id}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = mode.label,
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = if (selected) SettingsIndigoEnd else Color.White
+                        )
+                        Text(
+                            text = mode.subtitle,
+                            fontSize = 11.sp,
+                            color = if (selected) SettingsIndigoEnd.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.78f)
+                        )
+                    }
+                    if (selected) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SettingsIndigoEnd)
+                    }
+                }
+            }
+        }
+
+        if (settings.backgroundMode == LauncherBackgroundMode.THEME_DEFAULT) {
+            Text(
+                text = "estilo do fundo padrão",
+                fontFamily = LocalLauncherAccentFont.current,
+                fontSize = 16.sp,
+                color = Color.White
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LauncherThemeMode.entries.forEach { mode ->
+                    val selected = settings.themeMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (selected) Color.White else Color.White.copy(alpha = 0.14f))
+                            .clickable { onUpdate { it.copy(themeMode = mode) } }
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag("theme_option_${mode.id}"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = mode.label,
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = if (selected) SettingsIndigoEnd else Color.White
+                        )
+                        if (selected) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SettingsIndigoEnd)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (settings.backgroundMode == LauncherBackgroundMode.DEVICE_WALLPAPER) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "escurecimento sobre o papel de parede: ${(settings.wallpaperDimAlpha * 100).roundToInt()}%",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 12.sp,
+                    color = Color.White
+                )
+                Slider(
+                    value = settings.wallpaperDimAlpha,
+                    onValueChange = { v -> onUpdate { it.copy(wallpaperDimAlpha = v) } },
+                    valueRange = 0f..0.85f,
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = PinkMagentaStart)
+                )
+            }
+        }
+
+        if (settings.backgroundMode == LauncherBackgroundMode.CUSTOM_COLOR) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Rounded.Palette, contentDescription = null, tint = Color.White)
+                Text(
+                    text = "paleta rápida",
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 15.sp,
+                    color = Color.White
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                presetBgColors.forEach { (argb, label) ->
+                    val isSelected = settings.customBackgroundColorArgb == argb
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
+                            .border(
+                                width = if (isSelected) 3.dp else 1.dp,
+                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.35f),
+                                shape = CircleShape
+                            )
+                            .clickable {
+                                onUpdate {
+                                    it.copy(
+                                        backgroundMode = LauncherBackgroundMode.CUSTOM_COLOR,
+                                        customBackgroundColorArgb = argb
+                                    )
+                                }
+                            }
+                            .testTag("bg_color_$label")
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "cor personalizada (RGB)",
+                        fontFamily = JetBrainsMonoFamily,
+                        fontSize = 13.sp,
+                        color = Color.White
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(settings.customBackgroundColorArgb))
+                            .border(1.5.dp, Color.White, CircleShape)
+                    )
+                }
+                Text("Vermelho: ${red.roundToInt()}", fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f))
+                Slider(
+                    value = red,
+                    onValueChange = { r -> updateRgb(r.roundToInt(), green.roundToInt(), blue.roundToInt()) },
+                    valueRange = 0f..255f,
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFFEF4444))
+                )
+                Text("Verde: ${green.roundToInt()}", fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f))
+                Slider(
+                    value = green,
+                    onValueChange = { g -> updateRgb(red.roundToInt(), g.roundToInt(), blue.roundToInt()) },
+                    valueRange = 0f..255f,
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = WhatsAppGreenStart)
+                )
+                Text("Azul: ${blue.roundToInt()}", fontSize = 11.sp, color = Color.White.copy(alpha = 0.85f))
+                Slider(
+                    value = blue,
+                    onValueChange = { b -> updateRgb(red.roundToInt(), green.roundToInt(), b.roundToInt()) },
+                    valueRange = 0f..255f,
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color(0xFF3B82F6))
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AppearanceSettingsCard(
     settings: LauncherSettings,
     onUpdate: ((LauncherSettings) -> LauncherSettings) -> Unit
@@ -217,41 +465,6 @@ private fun AppearanceSettingsCard(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Text(
-            text = "tema do launcher",
-            fontFamily = JetBrainsMonoFamily,
-            fontSize = 20.sp,
-            color = Color.White
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            LauncherThemeMode.entries.forEach { mode ->
-                val selected = settings.themeMode == mode
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.14f))
-                        .clickable { onUpdate { it.copy(themeMode = mode) } }
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .testTag("theme_option_${mode.id}"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = mode.label,
-                        fontFamily = SpaceGroteskFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        color = if (selected) SettingsIndigoEnd else Color.White
-                    )
-                    if (selected) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SettingsIndigoEnd)
-                    }
-                }
-            }
-        }
-
         Text(
             text = "fonte do launcher",
             fontFamily = LocalLauncherAccentFont.current,
@@ -301,6 +514,13 @@ private fun AppearanceSettingsCard(
             fontFamily = LocalLauncherAccentFont.current,
             fontSize = 20.sp,
             color = Color.White
+        )
+
+        SettingSwitchRow(
+            title = "Mostrar nome nos cartões",
+            subtitle = "Desative para exibir apenas os ícones no design original",
+            checked = settings.showTileLabels,
+            onCheckedChange = { v -> onUpdate { it.copy(showTileLabels = v) } }
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -393,7 +613,7 @@ private fun AppearanceSettingsCard(
             Slider(
                 value = settings.tileSpacingDp,
                 onValueChange = { v -> onUpdate { it.copy(tileSpacingDp = v) } },
-                valueRange = 8f..22f,
+                valueRange = 8f..28f,
                 colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = PinkMagentaStart)
             )
         }
@@ -441,7 +661,7 @@ private fun LiveTilesBehaviorCard(
 
         SettingSwitchRow(
             title = "Números marca-d'água",
-            subtitle = "Exibe contadores gigantes (1, 12) atrás do ícone",
+            subtitle = "Exibe contadores gigantes (1, 12) com o ícone embaixo",
             checked = settings.showWatermarkCount,
             onCheckedChange = { v -> onUpdate { it.copy(showWatermarkCount = v) } }
         )

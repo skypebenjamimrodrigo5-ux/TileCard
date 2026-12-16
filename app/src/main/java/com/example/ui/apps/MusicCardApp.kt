@@ -36,10 +36,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Button
@@ -50,6 +54,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -82,6 +87,9 @@ fun MusicCardApp(
     onSelectTrack: (Int) -> Unit,
     onSeek: (Long) -> Unit,
     onAddLocalAudio: (List<Uri>) -> Unit,
+    onConnectMusicFolder: (Uri) -> Unit,
+    onDisconnectMusicFolder: (String) -> Unit,
+    onRefreshLibrary: () -> Unit,
     onExternalPlayPause: () -> Unit,
     onExternalNext: () -> Unit,
     onExternalPrevious: () -> Unit,
@@ -94,6 +102,16 @@ fun MusicCardApp(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) onAddLocalAudio(uris)
+    }
+
+    val folderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) onConnectMusicFolder(treeUri)
+    }
+
+    LaunchedEffect(Unit) {
+        onRefreshLibrary()
     }
 
     val pagerState = rememberPagerState(pageCount = { 3 })
@@ -138,15 +156,27 @@ fun MusicCardApp(
                     )
                 }
 
-                IconButton(
-                    onClick = { pickerLauncher.launch(arrayOf("audio/*")) },
-                    modifier = Modifier.testTag("music_add_files_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Adicionar músicas do aparelho",
-                        tint = Color.White
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    IconButton(
+                        onClick = { folderLauncher.launch(null) },
+                        modifier = Modifier.testTag("music_connect_folder_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CreateNewFolder,
+                            contentDescription = "Conectar pasta de músicas",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = { pickerLauncher.launch(arrayOf("audio/*")) },
+                        modifier = Modifier.testTag("music_add_files_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Adicionar músicas do aparelho",
+                            tint = Color.White
+                        )
+                    }
                 }
             }
 
@@ -212,7 +242,10 @@ fun MusicCardApp(
                                 onSelectTrack(idx)
                                 scope.launch { pagerState.animateScrollToPage(0) }
                             },
-                            onPickLocal = { pickerLauncher.launch(arrayOf("audio/*")) }
+                            onPickLocal = { pickerLauncher.launch(arrayOf("audio/*")) },
+                            onConnectFolder = { folderLauncher.launch(null) },
+                            onDisconnectFolder = onDisconnectMusicFolder,
+                            onRefreshLibrary = onRefreshLibrary
                         )
                         else -> ExternalMediaControlCard(
                             state = musicState,
@@ -366,7 +399,10 @@ private fun NowPlayingCard(
 private fun LibraryTracksCard(
     state: MusicPlayerState,
     onSelectTrack: (Int) -> Unit,
-    onPickLocal: () -> Unit
+    onPickLocal: () -> Unit,
+    onConnectFolder: () -> Unit,
+    onDisconnectFolder: (String) -> Unit,
+    onRefreshLibrary: () -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -374,18 +410,72 @@ private fun LibraryTracksCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("minhas faixas", fontFamily = JetBrainsMonoFamily, fontSize = 22.sp, color = Color.White)
-            Button(
-                onClick = onPickLocal,
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = MusicVioletStart),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("MP3", fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("minhas faixas", fontFamily = JetBrainsMonoFamily, fontSize = 20.sp, color = Color.White)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(
+                    onClick = onConnectFolder,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = MusicVioletStart),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Pasta", fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
+                Button(
+                    onClick = onPickLocal,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.2f), contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("MP3", fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
             }
         }
-        Spacer(modifier = Modifier.height(14.dp))
+
+        if (state.linkedFolderUris.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                state.linkedFolderUris.take(2).forEach { folderUri ->
+                    val label = Uri.decode(folderUri).substringAfterLast(':').substringAfterLast('/').ifBlank { "Músicas" }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                        Text(label, fontFamily = JetBrainsMonoFamily, fontSize = 10.sp, color = Color.White)
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Desconectar pasta",
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clickable { onDisconnectFolder(folderUri) }
+                        )
+                    }
+                }
+                IconButton(onClick = onRefreshLibrary, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Atualizar faixas", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
+        } else {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Dica: toque em 'Pasta' para conectar a pasta Music ou Downloads do celular automaticamente.",
+                fontSize = 11.sp,
+                color = Color.White.copy(alpha = 0.78f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             itemsIndexed(state.tracks) { idx, track ->
@@ -477,7 +567,7 @@ private fun ExternalMediaControlCard(
                     .padding(18.dp)
             ) {
                 Text(
-                    text = "Nenhum app externo tocando música no momento. Use a aba 'tocando' para ouvir as faixas nativas ou seus MP3s.",
+                    text = "Nenhum app externo tocando música no momento. Use a aba 'tocando' para ouvir as faixas da sua pasta ou nativas.",
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 12.sp,
                     color = Color.White

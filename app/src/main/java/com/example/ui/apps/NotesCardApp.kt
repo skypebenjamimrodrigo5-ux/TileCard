@@ -1,9 +1,5 @@
 package com.example.ui.apps
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,11 +26,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,12 +43,9 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +53,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -68,11 +60,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.credentials.ClearCredentialStateRequest
-import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,68 +67,41 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.R
-import com.example.data.NoteItem
-import com.example.data.NotesRepository
+import com.example.data.LauncherDatabase
+import com.example.data.LocalNoteEntity
+import com.example.data.OfflineNotesRepository
 import com.example.model.resolveTileColors
 import com.example.ui.theme.LocalLauncherAccentFont
 import com.example.ui.theme.LocalLauncherDisplayFont
 import com.example.ui.theme.NotesAmberEnd
 import com.example.ui.theme.NotesAmberStart
-import com.example.ui.theme.TilePalettes
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-import com.google.firebase.Firebase
-import com.google.firebase.Timestamp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-private const val NOTES_TAG = "NotesAuth"
-
 sealed interface NotesUiState {
     data object Loading : NotesUiState
-    data class Success(val notes: List<NoteItem>) : NotesUiState
+    data class Success(val notes: List<LocalNoteEntity>) : NotesUiState
     data class Error(val message: String) : NotesUiState
 }
 
 class NotesViewModel(
-    private val repository: NotesRepository,
-    private val currentUserId: String
+    private val repository: OfflineNotesRepository
 ) : ViewModel() {
 
-    val notesState: StateFlow<NotesUiState> = repository.observeNotes(currentUserId)
-        .map<List<NoteItem>, NotesUiState> { NotesUiState.Success(it) }
+    val notesState: StateFlow<NotesUiState> = repository.observeNotes()
+        .map<List<LocalNoteEntity>, NotesUiState> { NotesUiState.Success(it) }
         .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(NOTES_TAG, "Erro ao observar notas", rootError)
-            emit(NotesUiState.Error(rootError.localizedMessage ?: "Erro ao carregar suas notas"))
+            if (error is CancellationException) throw error
+            emit(NotesUiState.Error(error.localizedMessage ?: "Erro ao carregar suas notas"))
         }
         .stateIn(
             scope = viewModelScope,
@@ -150,7 +110,7 @@ class NotesViewModel(
         )
 
     fun saveNote(
-        existingId: String?,
+        existingId: Long?,
         title: String,
         body: String,
         paletteId: String,
@@ -158,7 +118,7 @@ class NotesViewModel(
         onResult: (Result<Unit>) -> Unit
     ) {
         viewModelScope.launch {
-            val res = if (existingId.isNullOrBlank()) {
+            val res = if (existingId == null || existingId <= 0L) {
                 repository.addNote(title, body, paletteId, pinned)
             } else {
                 repository.updateNote(existingId, title, body, paletteId, pinned)
@@ -167,132 +127,9 @@ class NotesViewModel(
         }
     }
 
-    fun deleteNote(noteId: String, onResult: (Result<Unit>) -> Unit) {
+    fun deleteNote(noteId: Long, onResult: (Result<Unit>) -> Unit) {
         viewModelScope.launch {
             onResult(repository.deleteNote(noteId))
-        }
-    }
-}
-
-private fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
-    val listener = FirebaseAuth.AuthStateListener { auth ->
-        trySend(auth.currentUser)
-    }
-    addAuthStateListener(listener)
-    awaitClose { removeAuthStateListener(listener) }
-}
-
-private tailrec fun Context?.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
-private fun attemptAutoSignIn(
-    context: Context,
-    credentialManager: CredentialManager,
-    scope: CoroutineScope,
-    onDone: () -> Unit
-) {
-    if (Firebase.auth.currentUser != null) {
-        onDone()
-        return
-    }
-    val activity = context.findActivity() ?: run {
-        onDone()
-        return
-    }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onDone()
-        return
-    }
-    val googleIdOption = GetGoogleIdOption.Builder()
-        .setFilterByAuthorizedAccounts(true)
-        .setServerClientId(clientId)
-        .setAutoSelectEnabled(true)
-        .build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(googleIdOption)
-        .build()
-
-    scope.launch {
-        try {
-            val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Silent auto-login unavailable; interactive button remains visible
-        } finally {
-            onDone()
-        }
-    }
-}
-
-private fun onGoogleSignInClicked(
-    context: Context,
-    credentialManager: CredentialManager,
-    scope: CoroutineScope,
-    onAuthSuccess: () -> Unit,
-    onAuthError: (String) -> Unit,
-    onAuthCancelled: () -> Unit
-) {
-    val activity = context.findActivity() ?: run {
-        onAuthError("Não foi possível iniciar o login Google nesta tela.")
-        return
-    }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Configuração Google Sign-In ausente.")
-        return
-    }
-
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
-
-    scope.launch {
-        try {
-            val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                onAuthSuccess()
-            } else {
-                onAuthError("Tipo de credencial inesperado.")
-            }
-        } catch (e: GetCredentialCancellationException) {
-            Log.w(NOTES_TAG, "Google Sign-In cancelado ou dispensado: ${e.message}", e)
-            onAuthCancelled()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(NOTES_TAG, "Falha no Google Sign-In", e)
-            onAuthError(e.localizedMessage ?: "Falha ao entrar com Google")
-        }
-    }
-}
-
-private fun signOutNotes(
-    credentialManager: CredentialManager,
-    scope: CoroutineScope
-) {
-    scope.launch {
-        withContext(NonCancellable) {
-            try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
-            } catch (e: Exception) {
-                Log.w(NOTES_TAG, "Erro ao limpar estado de credencial: ${e.message}")
-            } finally {
-                Firebase.auth.signOut()
-            }
         }
     }
 }
@@ -301,24 +138,16 @@ private fun signOutNotes(
 fun NotesCardApp(onBack: () -> Unit) {
     BackHandler { onBack() }
 
-    val auth = remember { Firebase.auth }
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val context = LocalContext.current
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-    val scope = rememberCoroutineScope()
-
-    var autoChecking by remember { mutableStateOf(currentUser == null) }
-    LaunchedEffect(Unit) {
-        if (currentUser == null) {
-            attemptAutoSignIn(context, credentialManager, scope) {
-                autoChecking = false
+    val notesVm: NotesViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val dao = LauncherDatabase.getInstance(app).localNoteDao()
+                NotesViewModel(OfflineNotesRepository(dao))
             }
-        } else {
-            autoChecking = false
         }
-    }
+    )
 
-    val user = currentUser
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -327,179 +156,22 @@ fun NotesCardApp(onBack: () -> Unit) {
             .navigationBarsPadding()
             .testTag("notes_app_screen")
     ) {
-        if (user == null) {
-            NotesAuthGateScreen(
-                isAutoChecking = autoChecking,
-                onSignIn = { onSuccess, onError, onCancelled ->
-                    onGoogleSignInClicked(
-                        context = context,
-                        credentialManager = credentialManager,
-                        scope = scope,
-                        onAuthSuccess = onSuccess,
-                        onAuthError = onError,
-                        onAuthCancelled = onCancelled
-                    )
-                },
-                onBack = onBack
-            )
-        } else {
-            val uid = user.uid
-            key(uid) {
-                val notesVm: NotesViewModel = viewModel(
-                    key = uid,
-                    factory = viewModelFactory {
-                        initializer {
-                            val app = checkNotNull(this[APPLICATION_KEY])
-                            val dbId = app.getString(R.string.firestore_database_id)
-                            val db = FirebaseFirestore.getInstance(dbId)
-                            NotesViewModel(NotesRepository(db), uid)
-                        }
-                    }
-                )
-                NotesAuthenticatedContent(
-                    user = user,
-                    viewModel = notesVm,
-                    onSignOut = { signOutNotes(credentialManager, scope) },
-                    onBack = onBack
-                )
-            }
-        }
+        NotesOfflineContent(
+            viewModel = notesVm,
+            onBack = onBack
+        )
     }
 }
 
 @Composable
-private fun NotesAuthGateScreen(
-    isAutoChecking: Boolean,
-    onSignIn: (onSuccess: () -> Unit, onError: (String) -> Unit, onCancelled: () -> Unit) -> Unit,
-    onBack: () -> Unit
-) {
-    val accentFont = LocalLauncherAccentFont.current
-    val displayFont = LocalLauncherDisplayFont.current
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(20.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, modifier = Modifier.testTag("notes_back_button")) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = Color.White)
-            }
-            Text(
-                text = "notas",
-                fontFamily = accentFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 22.sp,
-                color = Color.White
-            )
-        }
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .background(Color.White.copy(alpha = 0.16f))
-                .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(28.dp))
-                .padding(24.dp)
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                horizontalAlignment = Alignment.Start
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.EditNote,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(48.dp)
-                )
-                Text(
-                    text = "Suas notas sempre salvas",
-                    fontFamily = displayFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 24.sp,
-                    color = Color.White
-                )
-                Text(
-                    text = "Entre com sua conta Google para criar, fixar e sincronizar seus cartões de notas na nuvem.",
-                    fontSize = 14.sp,
-                    color = Color.White.copy(alpha = 0.9f)
-                )
-
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage!!,
-                        fontSize = 12.sp,
-                        color = Color(0xFFFFE4E6)
-                    )
-                }
-
-                if (isAutoChecking || isLoading) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Text(
-                            text = if (isAutoChecking) "Verificando sessão..." else "Conectando...",
-                            fontFamily = accentFont,
-                            color = Color.White
-                        )
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            isLoading = true
-                            errorMessage = null
-                            onSignIn(
-                                { isLoading = false },
-                                { msg ->
-                                    isLoading = false
-                                    errorMessage = msg
-                                },
-                                { isLoading = false }
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = NotesAmberEnd
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("notes_google_sign_in_btn")
-                    ) {
-                        Text(
-                            text = "Entrar com Google",
-                            fontFamily = accentFont,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.weight(1.2f))
-    }
-}
-
-@Composable
-private fun NotesAuthenticatedContent(
-    user: FirebaseUser,
+private fun NotesOfflineContent(
     viewModel: NotesViewModel,
-    onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
     val accentFont = LocalLauncherAccentFont.current
     val displayFont = LocalLauncherDisplayFont.current
     val state by viewModel.notesState.collectAsStateWithLifecycle()
-    var editingNote by remember { mutableStateOf<NoteItem?>(null) }
+    var editingNote by remember { mutableStateOf<LocalNoteEntity?>(null) }
     var isCreatingNew by remember { mutableStateOf(false) }
     var actionFeedback by remember { mutableStateOf<String?>(null) }
 
@@ -523,32 +195,35 @@ private fun NotesAuthenticatedContent(
                         fontSize = 22.sp,
                         color = Color.White
                     )
-                    Text(
-                        text = user.displayName ?: user.email ?: "Conta conectada",
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.8f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OfflinePin,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Salvas localmente neste aparelho",
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(
-                    onClick = { isCreatingNew = true },
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f))
-                        .testTag("notes_add_btn")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Nova nota", tint = Color.White)
-                }
-                IconButton(
-                    onClick = onSignOut,
-                    modifier = Modifier.testTag("notes_sign_out_btn")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Sair", tint = Color.White)
-                }
+            IconButton(
+                onClick = { isCreatingNew = true },
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.22f))
+                    .testTag("notes_add_btn")
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "Nova nota", tint = Color.White)
             }
         }
 
@@ -608,12 +283,18 @@ private fun NotesAuthenticatedContent(
                                 fontSize = 20.sp,
                                 color = Color.White
                             )
+                            Text(
+                                text = "Crie lembretes rápidos e anotações com acesso imediato offline.",
+                                fontSize = 13.sp,
+                                color = Color.White.copy(alpha = 0.82f)
+                            )
                             Button(
                                 onClick = { isCreatingNew = true },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color.White,
                                     contentColor = NotesAmberEnd
-                                )
+                                ),
+                                modifier = Modifier.testTag("notes_first_create_btn")
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -692,7 +373,7 @@ private fun NotesAuthenticatedContent(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = formatNoteDate(note.updatedAt ?: note.createdAt),
+                                    text = formatNoteDate(note.updatedAt),
                                     fontFamily = accentFont,
                                     fontSize = 10.sp,
                                     color = Color.White.copy(alpha = 0.78f)
@@ -798,7 +479,7 @@ private fun NotesAuthenticatedContent(
 
 @Composable
 private fun NoteEditorDialog(
-    initialNote: NoteItem?,
+    initialNote: LocalNoteEntity?,
     onDismiss: () -> Unit,
     onSave: (title: String, body: String, paletteId: String, pinned: Boolean) -> Unit,
     onDelete: (() -> Unit)?
@@ -810,7 +491,7 @@ private fun NoteEditorDialog(
     var pinned by remember(initialNote) { mutableStateOf(initialNote?.pinned ?: false) }
     var isSaving by remember { mutableStateOf(false) }
 
-    val colorChoices = listOf("notes", "pink", "teal", "indigo", "blue", "crimson")
+    val colorChoices = listOf("notes", "orange", "pink", "teal", "indigo", "blue", "crimson")
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -948,8 +629,7 @@ private fun NoteEditorDialog(
     }
 }
 
-private fun formatNoteDate(ts: Timestamp?): String {
-    if (ts == null) return "agora"
+private fun formatNoteDate(timestampMillis: Long): String {
     val fmt = SimpleDateFormat("dd/MM • HH:mm", Locale("pt", "BR"))
-    return fmt.format(ts.toDate())
+    return fmt.format(Date(timestampMillis))
 }
