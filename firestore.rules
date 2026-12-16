@@ -1,0 +1,71 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidNote(data) {
+      return data.userId is string &&
+        data.userId.size() >= 1 &&
+        data.userId.size() <= 128 &&
+        data.title is string &&
+        data.title.size() <= 120 &&
+        data.body is string &&
+        data.body.size() <= 4000 &&
+        (data.title.size() > 0 || data.body.size() > 0) &&
+        data.paletteId is string &&
+        data.paletteId.size() >= 1 &&
+        data.paletteId.size() <= 24 &&
+        data.pinned is bool;
+    }
+
+    match /users/{userId}/notes/{noteId} {
+      allow get: if isSignedIn() && request.auth.uid == userId && isValidId(noteId);
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(noteId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll(['userId', 'title', 'body', 'paletteId', 'pinned', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'title', 'body', 'paletteId', 'pinned', 'createdAt', 'updatedAt']) &&
+        incoming().createdAt is timestamp &&
+        incoming().createdAt <= request.time &&
+        incoming().updatedAt is timestamp &&
+        incoming().updatedAt <= request.time &&
+        isValidNote(incoming());
+
+      allow update: if isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidId(noteId) &&
+        isValidNote(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt is timestamp &&
+        incoming().updatedAt <= request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'paletteId', 'pinned', 'updatedAt']);
+
+      allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(noteId);
+    }
+  }
+}

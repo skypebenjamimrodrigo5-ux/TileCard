@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">TileCard</string>
+    <string name="notification_listener_label">TileCard Live Tiles</string>
+    <string name="cd_app_icon">Ícone do app %1$s</string>
+    <string name="cd_close_card">Fechar cartão</string>
+    <string name="cd_open_drawer">Abrir gaveta de aplicativos</string>
+    <string name="cd_back">Voltar</string>
+    <string name="cd_search">Pesquisar aplicativos</string>
+    <string name="cd_settings">Configurações do launcher</string>
+    <string name="cd_weather_art">Ilustração do clima</string>
+    <string name="cd_launcher_logo">Ícone do TileCard Launcher</string>
+    <string name="drawer_title">apps</string>
+    <string name="drawer_search_hint">pesquisar</string>
+    <string name="drawer_recent_section">recentes</string>
+    <string name="card_recent_header">recentes</string>
+    <string name="card_recent_footer_title">são as mensagens recentes.</string>
+    <string name="card_recent_footer_hint">clique 2 vezes pra abrir app.</string>
+    <string name="card_no_notifications">nenhuma notificação recente agora.</string>
+    <string name="card_enable_notifications_hint">ative o acesso às notificações para ver e responder mensagens aqui.</string>
+    <string name="card_enable_notifications_btn">ativar notificações</string>
+    <string name="action_reply">Responder</string>
+    <string name="action_open_notification">Abrir notificação</string>
+    <string name="action_open_app">Abrir app</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_send">Enviar</string>
+    <string name="reply_hint">digite sua resposta...</string>
+</resources>

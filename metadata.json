@@ -1,0 +1,6 @@
+{
+  "name": "TileCard",
+  "description": "Launcher inspirado no Windows Phone com Live Tiles interativos, cartões 3D de notificações, gaveta de apps fluida e mini-apps nativos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

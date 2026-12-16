@@ -1,0 +1,238 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AppEntry
+import com.example.model.BuiltInAppId
+import com.example.model.LauncherIconTheme
+import com.example.model.LauncherSettings
+import com.example.model.PinnedTileConfig
+import com.example.ui.theme.LauncherThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "tilecard_launcher_prefs"
+)
+
+class LauncherPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val FONT_STYLE = stringPreferencesKey("font_style")
+        val ICON_THEME = stringPreferencesKey("icon_theme")
+        val GRID_COLUMNS = intPreferencesKey("grid_columns")
+        val CORNER_RADIUS = floatPreferencesKey("corner_radius")
+        val TILE_SPACING = floatPreferencesKey("tile_spacing")
+        val EDGE_DOCKED_TILES = booleanPreferencesKey("edge_docked_tiles")
+        val SHOW_ANDROID_STATUS_BAR = booleanPreferencesKey("show_android_status_bar")
+        val SHOW_LAUNCHER_STATUS_BAR = booleanPreferencesKey("show_launcher_status_bar")
+        val SHOW_WATERMARK = booleanPreferencesKey("show_watermark")
+        val SHOW_NOTIF_PREVIEW = booleanPreferencesKey("show_notif_preview")
+        val USE_24H_CLOCK = booleanPreferencesKey("use_24h_clock")
+        val FLIP_INTENSITY = floatPreferencesKey("flip_intensity")
+        val WEATHER_CITY = stringPreferencesKey("weather_city")
+        val WEATHER_LAT = doublePreferencesKey("weather_lat")
+        val WEATHER_LON = doublePreferencesKey("weather_lon")
+        val PINNED_TILES_RAW = stringPreferencesKey("pinned_tiles_raw")
+        val RECENT_APPS_RAW = stringPreferencesKey("recent_apps_raw")
+        val MUSIC_PIN_MIGRATED = booleanPreferencesKey("music_pin_migrated")
+        val CALL_LOG_PIN_MIGRATED = booleanPreferencesKey("call_log_pin_migrated")
+        val NOTES_GALLERY_PIN_MIGRATED = booleanPreferencesKey("notes_gallery_pin_migrated")
+    }
+
+    val settingsFlow: Flow<LauncherSettings> = context.launcherDataStore.data.map { prefs ->
+        mapPrefsToSettings(prefs)
+    }
+
+    val pinnedTilesFlow: Flow<List<PinnedTileConfig>> = context.launcherDataStore.data.map { prefs ->
+        parsePinnedTiles(prefs[Keys.PINNED_TILES_RAW].orEmpty())
+    }
+
+    val recentAppsFlow: Flow<List<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[Keys.RECENT_APPS_RAW]
+            ?.split("|")
+            ?.filter { it.isNotBlank() }
+            ?: emptyList()
+    }
+
+    suspend fun ensureDefaultPinnedTilesIfEmpty(availableApps: List<AppEntry>) {
+        val prefs = context.launcherDataStore.data.first()
+        val current = prefs[Keys.PINNED_TILES_RAW]
+        if (!current.isNullOrBlank()) {
+            val musicMigrated = prefs[Keys.MUSIC_PIN_MIGRATED] ?: false
+            val callLogMigrated = prefs[Keys.CALL_LOG_PIN_MIGRATED] ?: false
+            val notesGalleryMigrated = prefs[Keys.NOTES_GALLERY_PIN_MIGRATED] ?: false
+            if (!musicMigrated || !callLogMigrated || !notesGalleryMigrated) {
+                val parsed = parsePinnedTiles(current).toMutableList()
+                if (!musicMigrated && parsed.none { it.packageName == BuiltInAppId.MUSIC.packageId }) {
+                    parsed.add(
+                        (parsed.size - 1).coerceAtLeast(0),
+                        PinnedTileConfig(BuiltInAppId.MUSIC.packageId, BuiltInAppId.MUSIC.defaultPaletteId, false)
+                    )
+                }
+                if (!callLogMigrated && parsed.none { it.packageName == BuiltInAppId.CALL_LOG.packageId }) {
+                    parsed.add(
+                        (parsed.size - 1).coerceAtLeast(0),
+                        PinnedTileConfig(BuiltInAppId.CALL_LOG.packageId, BuiltInAppId.CALL_LOG.defaultPaletteId, false)
+                    )
+                }
+                if (!notesGalleryMigrated) {
+                    if (parsed.none { it.packageName == BuiltInAppId.NOTES.packageId }) {
+                        parsed.add(
+                            (parsed.size - 1).coerceAtLeast(0),
+                            PinnedTileConfig(BuiltInAppId.NOTES.packageId, BuiltInAppId.NOTES.defaultPaletteId, false)
+                        )
+                    }
+                    if (parsed.none { it.packageName == BuiltInAppId.GALLERY.packageId }) {
+                        parsed.add(
+                            (parsed.size - 1).coerceAtLeast(0),
+                            PinnedTileConfig(BuiltInAppId.GALLERY.packageId, BuiltInAppId.GALLERY.defaultPaletteId, false)
+                        )
+                    }
+                }
+                savePinnedTiles(parsed)
+                context.launcherDataStore.edit {
+                    it[Keys.MUSIC_PIN_MIGRATED] = true
+                    it[Keys.CALL_LOG_PIN_MIGRATED] = true
+                    it[Keys.NOTES_GALLERY_PIN_MIGRATED] = true
+                }
+            }
+            return
+        }
+
+        val defaults = mutableListOf<PinnedTileConfig>()
+        val installedPriorityKeywords = listOf(
+            "instagram", "whatsapp", "messaging", "dialer", "chrome", "youtube", "camera", "contacts", "maps", "settings"
+        )
+        val pickedPackages = HashSet<String>()
+
+        installedPriorityKeywords.forEach { keyword ->
+            if (defaults.size < 4) {
+                val match = availableApps.firstOrNull {
+                    !it.isBuiltIn &&
+                        it.packageName.lowercase().contains(keyword) &&
+                        !pickedPackages.contains(it.packageName)
+                }
+                if (match != null) {
+                    pickedPackages.add(match.packageName)
+                    defaults.add(PinnedTileConfig(match.packageName, match.defaultPaletteId, false))
+                }
+            }
+        }
+
+        availableApps.filter { !it.isBuiltIn && !pickedPackages.contains(it.packageName) }
+            .take((3 - defaults.size).coerceAtLeast(0))
+            .forEach { app ->
+                pickedPackages.add(app.packageName)
+                defaults.add(PinnedTileConfig(app.packageName, app.defaultPaletteId, false))
+            }
+
+        listOf(
+            BuiltInAppId.WEATHER,
+            BuiltInAppId.MUSIC,
+            BuiltInAppId.CALL_LOG,
+            BuiltInAppId.NOTES,
+            BuiltInAppId.GALLERY,
+            BuiltInAppId.CLOCK,
+            BuiltInAppId.CALCULATOR,
+            BuiltInAppId.SYSTEM,
+            BuiltInAppId.SETTINGS
+        ).forEach { builtIn ->
+            defaults.add(PinnedTileConfig(builtIn.packageId, builtIn.defaultPaletteId, false))
+        }
+
+        savePinnedTiles(defaults)
+        context.launcherDataStore.edit {
+            it[Keys.MUSIC_PIN_MIGRATED] = true
+            it[Keys.CALL_LOG_PIN_MIGRATED] = true
+            it[Keys.NOTES_GALLERY_PIN_MIGRATED] = true
+        }
+    }
+
+    suspend fun savePinnedTiles(tiles: List<PinnedTileConfig>) {
+        val encoded = tiles.joinToString(";") { tile ->
+            "${tile.packageName},${tile.paletteId.orEmpty()},${tile.isWide}"
+        }
+        context.launcherDataStore.edit { it[Keys.PINNED_TILES_RAW] = encoded }
+    }
+
+    suspend fun recordRecentApp(packageName: String) {
+        context.launcherDataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_APPS_RAW]
+                ?.split("|")
+                ?.filter { it.isNotBlank() && it != packageName }
+                ?: emptyList()
+            val updated = (listOf(packageName) + current).take(6)
+            prefs[Keys.RECENT_APPS_RAW] = updated.joinToString("|")
+        }
+    }
+
+    suspend fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
+        context.launcherDataStore.edit { prefs ->
+            val next = transform(mapPrefsToSettings(prefs))
+            prefs[Keys.ONBOARDING_DONE] = next.hasCompletedOnboarding
+            prefs[Keys.THEME_MODE] = next.themeMode.id
+            prefs[Keys.FONT_STYLE] = next.fontStyle.id
+            prefs[Keys.ICON_THEME] = next.iconTheme.id
+            prefs[Keys.GRID_COLUMNS] = next.gridColumns
+            prefs[Keys.CORNER_RADIUS] = next.tileCornerRadiusDp
+            prefs[Keys.TILE_SPACING] = next.tileSpacingDp
+            prefs[Keys.EDGE_DOCKED_TILES] = next.edgeDockedTiles
+            prefs[Keys.SHOW_ANDROID_STATUS_BAR] = next.showAndroidStatusBar
+            prefs[Keys.SHOW_LAUNCHER_STATUS_BAR] = next.showLauncherStatusBar
+            prefs[Keys.SHOW_WATERMARK] = next.showWatermarkCount
+            prefs[Keys.SHOW_NOTIF_PREVIEW] = next.showNotificationPreview
+            prefs[Keys.USE_24H_CLOCK] = next.use24HourClock
+            prefs[Keys.FLIP_INTENSITY] = next.flipIntensity
+            prefs[Keys.WEATHER_CITY] = next.weatherCityName
+            prefs[Keys.WEATHER_LAT] = next.weatherLat
+            prefs[Keys.WEATHER_LON] = next.weatherLon
+        }
+    }
+
+    private fun mapPrefsToSettings(prefs: Preferences): LauncherSettings = LauncherSettings(
+        hasCompletedOnboarding = prefs[Keys.ONBOARDING_DONE] ?: false,
+        themeMode = LauncherThemeMode.entries.firstOrNull { it.id == prefs[Keys.THEME_MODE] }
+            ?: LauncherThemeMode.CHARCOAL,
+        fontStyle = com.example.ui.theme.LauncherFontStyle.entries.firstOrNull { it.id == prefs[Keys.FONT_STYLE] }
+            ?: com.example.ui.theme.LauncherFontStyle.LAUNCHER_MONO,
+        iconTheme = LauncherIconTheme.entries.firstOrNull { it.id == prefs[Keys.ICON_THEME] }
+            ?: LauncherIconTheme.WHITE_METRO,
+        gridColumns = prefs[Keys.GRID_COLUMNS] ?: 2,
+        tileCornerRadiusDp = prefs[Keys.CORNER_RADIUS] ?: 24f,
+        tileSpacingDp = prefs[Keys.TILE_SPACING] ?: 26f,
+        edgeDockedTiles = prefs[Keys.EDGE_DOCKED_TILES] ?: true,
+        showAndroidStatusBar = prefs[Keys.SHOW_ANDROID_STATUS_BAR] ?: true,
+        showLauncherStatusBar = prefs[Keys.SHOW_LAUNCHER_STATUS_BAR] ?: true,
+        showWatermarkCount = prefs[Keys.SHOW_WATERMARK] ?: true,
+        showNotificationPreview = prefs[Keys.SHOW_NOTIF_PREVIEW] ?: true,
+        use24HourClock = prefs[Keys.USE_24H_CLOCK] ?: true,
+        flipIntensity = prefs[Keys.FLIP_INTENSITY] ?: 1f,
+        weatherCityName = prefs[Keys.WEATHER_CITY] ?: "Igarassu",
+        weatherLat = prefs[Keys.WEATHER_LAT] ?: -7.8342,
+        weatherLon = prefs[Keys.WEATHER_LON] ?: -34.9061
+    )
+
+    private fun parsePinnedTiles(raw: String): List<PinnedTileConfig> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(";").mapNotNull { entry ->
+            val parts = entry.split(",")
+            val pkg = parts.getOrNull(0)?.trim().orEmpty()
+            if (pkg.isBlank()) return@mapNotNull null
+            val palette = parts.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+            val isWide = parts.getOrNull(2)?.toBooleanStrictOrNull() ?: false
+            PinnedTileConfig(pkg, palette, isWide)
+        }
+    }
+}
