@@ -103,7 +103,9 @@ class InstalledAppsRepository(private val context: Context) {
                     R.anim.wp_app_enter,
                     R.anim.wp_home_exit
                 ).toBundle()
-                AppEntryAnimStyle.CARD_ZOOM -> ActivityOptions.makeCustomAnimation(
+                AppEntryAnimStyle.CARD_ZOOM,
+                AppEntryAnimStyle.TILE_SPOTLIGHT,
+                AppEntryAnimStyle.DOMINO_CASCADE -> ActivityOptions.makeCustomAnimation(
                     context,
                     R.anim.zoom_app_enter,
                     R.anim.zoom_home_exit

@@ -3,11 +3,13 @@ package com.example.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -62,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,6 +91,7 @@ import com.example.model.LauncherBackgroundMode
 import com.example.model.LauncherIconTheme
 import com.example.model.PinnedTileConfig
 import com.example.model.TileFolder
+import com.example.model.TileGridLoadAnimStyle
 import com.example.model.folderIdFromPackage
 import com.example.model.isFolderPackage
 import com.example.ui.apps.CalculatorCardApp
@@ -115,7 +119,9 @@ import com.example.ui.theme.LocalLauncherAccentFont
 import com.example.ui.theme.RoyalBlueEnd
 import com.example.ui.theme.RoyalBlueStart
 import com.example.ui.theme.TileCardTheme
+import com.example.ui.viewmodel.LaunchAnimPhase
 import com.example.ui.viewmodel.LauncherViewModel
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private sealed interface HomeGridItem {
@@ -165,6 +171,7 @@ fun TileCardLauncherRoot(
     val isSearchingCity by viewModel.isSearchingCity.collectAsStateWithLifecycle()
     val activeBuiltIn by viewModel.activeBuiltInApp.collectAsStateWithLifecycle()
     val launchingPackage by viewModel.launchingPackage.collectAsStateWithLifecycle()
+    val launchPhase by viewModel.launchPhase.collectAsStateWithLifecycle()
     val returnTransitionPulse by viewModel.returnTransitionPulse.collectAsStateWithLifecycle()
     val expandedPackage by viewModel.expandedTilePackage.collectAsStateWithLifecycle()
     val isDrawerOpen by viewModel.isAppDrawerOpen.collectAsStateWithLifecycle()
@@ -214,8 +221,13 @@ fun TileCardLauncherRoot(
         var isFolderEditorVisible by remember { mutableStateOf(false) }
 
         val density = LocalDensity.current
-        val isHomeTurnstileAway = activeBuiltIn != null || launchingPackage != null
+        val entryAnimStyle = settings.appEntryAnimStyle
+        val usesWholeHomeExit = entryAnimStyle != AppEntryAnimStyle.TILE_SPOTLIGHT &&
+            entryAnimStyle != AppEntryAnimStyle.DOMINO_CASCADE
+        val isHomeTurnstileAway = activeBuiltIn != null || (usesWholeHomeExit && launchingPackage != null)
         val homeTurnstileProgress = remember { Animatable(0f) }
+        var revealWaveKey by remember { mutableIntStateOf(0) }
+        var hasPlayedInitialReveal by remember { mutableStateOf(false) }
 
         LaunchedEffect(isHomeTurnstileAway) {
             if (isHomeTurnstileAway) {
@@ -233,11 +245,16 @@ fun TileCardLauncherRoot(
 
         LaunchedEffect(returnTransitionPulse) {
             if (returnTransitionPulse > 0) {
-                homeTurnstileProgress.snapTo(0.88f)
-                homeTurnstileProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(320, easing = FastOutSlowInEasing)
-                )
+                if (!usesWholeHomeExit) {
+                    homeTurnstileProgress.snapTo(0f)
+                    revealWaveKey += 1
+                } else {
+                    homeTurnstileProgress.snapTo(0.88f)
+                    homeTurnstileProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(320, easing = FastOutSlowInEasing)
+                    )
+                }
             }
         }
 
@@ -259,7 +276,6 @@ fun TileCardLauncherRoot(
             Box(modifier = Modifier.fillMaxSize()) {
                 // Main Live Tiles Home Surface with selectable Enter/Return animations
                 val turnstileVal = homeTurnstileProgress.value
-                val entryAnimStyle = settings.appEntryAnimStyle
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
@@ -267,10 +283,12 @@ fun TileCardLauncherRoot(
                         .graphicsLayer {
                             if (turnstileVal > 0.001f) {
                                 when (entryAnimStyle) {
-                                    AppEntryAnimStyle.NORMAL -> {
+                                    AppEntryAnimStyle.NORMAL,
+                                    AppEntryAnimStyle.TILE_SPOTLIGHT,
+                                    AppEntryAnimStyle.DOMINO_CASCADE -> {
                                         scaleX = 1f - 0.03f * turnstileVal
                                         scaleY = 1f - 0.03f * turnstileVal
-                                        alpha = (1f - turnstileVal * 0.85f).coerceIn(0f, 1f)
+                                        alpha = (1f - turnstileVal * 0.92f).coerceIn(0f, 1f)
                                     }
                                     AppEntryAnimStyle.TURNSTILE -> {
                                         transformOrigin = TransformOrigin(0f, 0.5f)
@@ -355,6 +373,14 @@ fun TileCardLauncherRoot(
                             }
                         }
 
+                        val hasHomeItems = resolvedHomeItems.isNotEmpty()
+                        LaunchedEffect(isLoadingApps, hasHomeItems) {
+                            if (!isLoadingApps && hasHomeItems && !hasPlayedInitialReveal) {
+                                hasPlayedInitialReveal = true
+                                revealWaveKey += 1
+                            }
+                        }
+
                         val sidePadding = if (settings.edgeDockedTiles) 0.dp else 18.dp
 
                         if (isLoadingApps && resolvedHomeItems.isEmpty()) {
@@ -385,63 +411,70 @@ fun TileCardLauncherRoot(
                                     span = { _, item ->
                                         if (item.config.isWide) GridItemSpan(maxLineSpan) else GridItemSpan(1)
                                     }
-                                ) { _, item ->
+                                ) { index, item ->
                                     val visualCol = tileColumnMap[item.config.packageName] ?: 0
-                                    when (item) {
-                                        is HomeGridItem.AppTile -> {
-                                            val app = item.app
-                                            val cfg = item.config
-                                            val appNotifs = notificationsByPkg[app.packageName].orEmpty()
-                                            LiveTileCard(
-                                                app = app,
-                                                config = cfg,
-                                                notifications = appNotifs,
-                                                weatherState = weatherState,
-                                                musicState = musicState,
-                                                settings = settings,
-                                                clockText = clockText,
-                                                batteryPercent = battery.percent,
-                                                recentCalls = recentCalls,
-                                                galleryPhotos = galleryPhotos,
-                                                topGame = topPlayedGame,
-                                                topGamePlays = topPlayedGameCount,
-                                                totalGamesCount = gameApps.size,
-                                                columnIndex = visualCol,
-                                                totalColumns = effectiveColumns,
-                                                onTapOpenApp = { viewModel.openApp(app) },
-                                                onSwipeExpandCard = { dir ->
-                                                    lastSwipeDir = dir
-                                                    viewModel.expandTileCard(app.packageName)
-                                                },
-                                                onLongPressCustomize = { customizingPackage = app.packageName },
-                                                isLaunching = launchingPackage == app.packageName,
-                                                modifier = Modifier.animateItem(
-                                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                                    placementSpec = spring(
-                                                        dampingRatio = Spring.DampingRatioLowBouncy,
-                                                        stiffness = Spring.StiffnessMediumLow
-                                                    )
-                                                )
+                                    AnimatedHomeTileSlot(
+                                        tileIndex = index,
+                                        columnIndex = visualCol,
+                                        totalColumns = effectiveColumns,
+                                        isWide = item.config.isWide,
+                                        packageName = item.config.packageName,
+                                        launchingPackage = launchingPackage,
+                                        launchPhase = launchPhase,
+                                        appEntryAnimStyle = entryAnimStyle,
+                                        tileLoadAnimStyle = settings.tileLoadAnimStyle,
+                                        revealWaveKey = revealWaveKey,
+                                        flipIntensity = settings.flipIntensity,
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                            placementSpec = spring(
+                                                dampingRatio = Spring.DampingRatioLowBouncy,
+                                                stiffness = Spring.StiffnessMediumLow
                                             )
-                                        }
-                                        is HomeGridItem.FolderTile -> {
-                                            FolderLiveTileCard(
-                                                folder = item.folder,
-                                                folderApps = item.folderApps,
-                                                config = item.config,
-                                                settings = settings,
-                                                columnIndex = visualCol,
-                                                totalColumns = effectiveColumns,
-                                                onTapOpenFolder = { viewModel.openFolder(item.folder.id) },
-                                                onLongPressCustomize = { customizingPackage = item.config.packageName },
-                                                modifier = Modifier.animateItem(
-                                                    fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                                    placementSpec = spring(
-                                                        dampingRatio = Spring.DampingRatioLowBouncy,
-                                                        stiffness = Spring.StiffnessMediumLow
-                                                    )
+                                        )
+                                    ) {
+                                        when (item) {
+                                            is HomeGridItem.AppTile -> {
+                                                val app = item.app
+                                                val cfg = item.config
+                                                val appNotifs = notificationsByPkg[app.packageName].orEmpty()
+                                                LiveTileCard(
+                                                    app = app,
+                                                    config = cfg,
+                                                    notifications = appNotifs,
+                                                    weatherState = weatherState,
+                                                    musicState = musicState,
+                                                    settings = settings,
+                                                    clockText = clockText,
+                                                    batteryPercent = battery.percent,
+                                                    recentCalls = recentCalls,
+                                                    galleryPhotos = galleryPhotos,
+                                                    topGame = topPlayedGame,
+                                                    topGamePlays = topPlayedGameCount,
+                                                    totalGamesCount = gameApps.size,
+                                                    columnIndex = visualCol,
+                                                    totalColumns = effectiveColumns,
+                                                    onTapOpenApp = { viewModel.openApp(app, fromHomeTile = true) },
+                                                    onSwipeExpandCard = { dir ->
+                                                        lastSwipeDir = dir
+                                                        viewModel.expandTileCard(app.packageName)
+                                                    },
+                                                    onLongPressCustomize = { customizingPackage = app.packageName },
+                                                    isLaunching = launchingPackage == app.packageName
                                                 )
-                                            )
+                                            }
+                                            is HomeGridItem.FolderTile -> {
+                                                FolderLiveTileCard(
+                                                    folder = item.folder,
+                                                    folderApps = item.folderApps,
+                                                    config = item.config,
+                                                    settings = settings,
+                                                    columnIndex = visualCol,
+                                                    totalColumns = effectiveColumns,
+                                                    onTapOpenFolder = { viewModel.openFolder(item.folder.id) },
+                                                    onLongPressCustomize = { customizingPackage = item.config.packageName }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -624,17 +657,19 @@ fun TileCardLauncherRoot(
                                 fadeIn(tween(280, delayMillis = 40, easing = FastOutSlowInEasing)) togetherWith
                                     fadeOut(tween(240, easing = FastOutSlowInEasing))
                             }
-                            AppEntryAnimStyle.CARD_ZOOM -> {
+                            AppEntryAnimStyle.CARD_ZOOM,
+                            AppEntryAnimStyle.TILE_SPOTLIGHT,
+                            AppEntryAnimStyle.DOMINO_CASCADE -> {
                                 (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
                                     scaleIn(
                                         animationSpec = spring(
                                             dampingRatio = Spring.DampingRatioLowBouncy,
                                             stiffness = Spring.StiffnessMediumLow
                                         ),
-                                        initialScale = 0.82f
+                                        initialScale = 0.86f
                                     )) togetherWith
                                     (fadeOut(tween(190, easing = FastOutSlowInEasing)) +
-                                        scaleOut(tween(190), targetScale = 0.88f))
+                                        scaleOut(tween(190), targetScale = 0.90f))
                             }
                             AppEntryAnimStyle.SLIDE_HORIZONTAL -> {
                                 (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it } +
@@ -867,6 +902,183 @@ fun TileCardLauncherRoot(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AnimatedHomeTileSlot(
+    tileIndex: Int,
+    columnIndex: Int,
+    totalColumns: Int,
+    isWide: Boolean,
+    packageName: String,
+    launchingPackage: String?,
+    launchPhase: LaunchAnimPhase,
+    appEntryAnimStyle: AppEntryAnimStyle,
+    tileLoadAnimStyle: TileGridLoadAnimStyle,
+    revealWaveKey: Int,
+    flipIntensity: Float,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val revealProgress = remember {
+        Animatable(if (revealWaveKey > 0 && tileLoadAnimStyle != TileGridLoadAnimStyle.NORMAL) 0f else 1f)
+    }
+    val hideProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(revealWaveKey, tileLoadAnimStyle) {
+        if (revealWaveKey <= 0) {
+            revealProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (tileLoadAnimStyle == TileGridLoadAnimStyle.NORMAL) {
+            revealProgress.snapTo(0.88f)
+            revealProgress.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+            return@LaunchedEffect
+        }
+        revealProgress.snapTo(0f)
+        val staggerMs = if (tileIndex < 10) tileIndex * 38L else 0L
+        if (staggerMs > 0L) delay(staggerMs)
+        revealProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        )
+    }
+
+    val isTargetHidden = when (appEntryAnimStyle) {
+        AppEntryAnimStyle.TILE_SPOTLIGHT -> when (launchPhase) {
+            LaunchAnimPhase.IDLE -> false
+            LaunchAnimPhase.HIDING_OTHERS -> packageName != launchingPackage
+            LaunchAnimPhase.HIDING_SELECTED -> true
+        }
+        AppEntryAnimStyle.DOMINO_CASCADE -> launchPhase != LaunchAnimPhase.IDLE
+        else -> false
+    }
+    val isSpotlighted = appEntryAnimStyle == AppEntryAnimStyle.TILE_SPOTLIGHT &&
+        launchPhase != LaunchAnimPhase.IDLE &&
+        packageName == launchingPackage
+
+    var animateOutAsSelected by remember { mutableStateOf(false) }
+
+    val spotlightScale by animateFloatAsState(
+        targetValue = if (isSpotlighted) 1.04f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "tile_spotlight_scale"
+    )
+
+    LaunchedEffect(isTargetHidden, launchPhase, revealWaveKey, launchingPackage) {
+        if (appEntryAnimStyle == AppEntryAnimStyle.TILE_SPOTLIGHT &&
+            launchPhase == LaunchAnimPhase.HIDING_SELECTED &&
+            packageName == launchingPackage
+        ) {
+            animateOutAsSelected = true
+        }
+        if (isTargetHidden) {
+            val isSelectedExit = appEntryAnimStyle == AppEntryAnimStyle.TILE_SPOTLIGHT &&
+                launchPhase == LaunchAnimPhase.HIDING_SELECTED &&
+                packageName == launchingPackage
+            val hideDelay = if (isSelectedExit) {
+                0L
+            } else {
+                (tileIndex.coerceAtMost(8) * 16L)
+            }
+            if (hideDelay > 0L) delay(hideDelay)
+            hideProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(
+                    durationMillis = if (isSelectedExit) 215 else 175,
+                    easing = if (isSelectedExit) CubicBezierEasing(0.32f, 0f, 0.9f, 0.85f) else FastOutSlowInEasing
+                )
+            )
+        } else if (revealWaveKey > 0) {
+            hideProgress.snapTo(0f)
+            animateOutAsSelected = false
+        } else {
+            hideProgress.animateTo(0f, tween(200, easing = FastOutSlowInEasing))
+            animateOutAsSelected = false
+        }
+    }
+
+    Box(
+        modifier = modifier.graphicsLayer {
+            val r = revealProgress.value
+            val enter = (1f - r).coerceIn(0f, 1f)
+            val h = hideProgress.value.coerceIn(0f, 1f)
+
+            var scale = spotlightScale
+            var tx = 0f
+            var ty = 0f
+            var rx = 0f
+            var ry = 0f
+            var a = r.coerceIn(0f, 1f)
+
+            when (tileLoadAnimStyle) {
+                TileGridLoadAnimStyle.CASCADE_3D -> {
+                    rx += 52f * enter * flipIntensity
+                    ty += 42f * enter * density.density
+                    scale *= (1f - 0.18f * enter)
+                }
+                TileGridLoadAnimStyle.WAVE_SLIDE -> {
+                    val dir = if (columnIndex % 2 == 0) -1f else 1f
+                    tx += dir * 82f * enter * density.density
+                    ry += dir * -22f * enter * flipIntensity
+                    scale *= (1f - 0.08f * enter)
+                }
+                TileGridLoadAnimStyle.POP_SPRING -> {
+                    scale *= (1f - 0.38f * enter).coerceAtLeast(0.55f)
+                    a = (r * 1.15f).coerceIn(0f, 1f)
+                }
+                TileGridLoadAnimStyle.CURTAIN_DROP -> {
+                    ty += -54f * enter * density.density
+                    scale *= (1f - 0.10f * enter)
+                }
+                TileGridLoadAnimStyle.NORMAL -> Unit
+            }
+
+            if (h > 0.001f) {
+                if (animateOutAsSelected && appEntryAnimStyle == AppEntryAnimStyle.TILE_SPOTLIGHT) {
+                    val isCenterColumn = !isWide && totalColumns % 2 == 1 && columnIndex == totalColumns / 2
+                    val dirX = when {
+                        isWide -> -1f
+                        isCenterColumn -> 0f
+                        columnIndex < totalColumns / 2f -> -1f
+                        else -> 1f
+                    }
+                    val dirY = if (isCenterColumn) -1f else 0f
+                    val slideDistanceDp = if (isWide) 380f else 270f
+                    tx += dirX * slideDistanceDp * h * density.density
+                    ty += dirY * 260f * h * density.density
+                    ry += dirX * 18f * h * flipIntensity
+                    rx += -dirY * 18f * h * flipIntensity
+                    scale *= (1f - 0.06f * h)
+                    a *= (1f - ((h - 0.25f) / 0.75f).coerceIn(0f, 1f))
+                } else {
+                    if (appEntryAnimStyle == AppEntryAnimStyle.DOMINO_CASCADE) {
+                        ry += -74f * h * flipIntensity
+                        rx += 24f * h * flipIntensity
+                    } else {
+                        rx += -68f * h * flipIntensity
+                    }
+                    scale *= (1f - 0.26f * h)
+                    a *= (1f - h * 1.15f).coerceIn(0f, 1f)
+                }
+            }
+
+            translationX = tx
+            translationY = ty
+            rotationX = rx
+            rotationY = ry
+            scaleX = scale
+            scaleY = scale
+            alpha = a
+            cameraDistance = 14f * density.density
+        }
+    ) {
+        content()
     }
 }
 

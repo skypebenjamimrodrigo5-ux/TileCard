@@ -38,6 +38,7 @@ import com.example.model.folderPackageId
 import com.example.service.NotificationStore
 import com.example.service.TestReplyReceiver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -68,6 +69,12 @@ data class SystemMetrics(
     val storagePercent: Int = 0,
     val isAvailable: Boolean = false
 )
+
+enum class LaunchAnimPhase {
+    IDLE,
+    HIDING_OTHERS,
+    HIDING_SELECTED
+}
 
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -176,10 +183,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _launchingPackage = MutableStateFlow<String?>(null)
     val launchingPackage: StateFlow<String?> = _launchingPackage.asStateFlow()
 
+    private val _launchPhase = MutableStateFlow(LaunchAnimPhase.IDLE)
+    val launchPhase: StateFlow<LaunchAnimPhase> = _launchPhase.asStateFlow()
+
     private val _returnTransitionPulse = MutableStateFlow(0)
     val returnTransitionPulse: StateFlow<Int> = _returnTransitionPulse.asStateFlow()
 
     private var awaitingExternalReturn = false
+    private var isHostResumed = true
+    private var pendingLaunchResetJob: Job? = null
 
     private val _expandedTilePackage = MutableStateFlow<String?>(null)
     val expandedTilePackage: StateFlow<String?> = _expandedTilePackage.asStateFlow()
@@ -312,7 +324,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun onHostPaused() {
+        isHostResumed = false
+    }
+
     fun onHostResumed() {
+        isHostResumed = true
         refreshInstalledApps()
         refreshNotificationPermissionState()
         refreshCallLogs()
@@ -320,9 +337,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshGalleryFolders()
         musicEngine.loadSavedMusicLibrary()
         if (awaitingExternalReturn) {
+            pendingLaunchResetJob?.cancel()
+            pendingLaunchResetJob = null
             awaitingExternalReturn = false
             _launchingPackage.value = null
+            _launchPhase.value = LaunchAnimPhase.IDLE
             _returnTransitionPulse.value += 1
+        }
+    }
+
+    private fun scheduleExternalLaunchTimeout() {
+        pendingLaunchResetJob?.cancel()
+        pendingLaunchResetJob = viewModelScope.launch {
+            delay(3000L)
+            if (isHostResumed && awaitingExternalReturn) {
+                awaitingExternalReturn = false
+                _launchingPackage.value = null
+                _launchPhase.value = LaunchAnimPhase.IDLE
+                _returnTransitionPulse.value += 1
+            }
         }
     }
 
@@ -470,7 +503,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun openApp(app: AppEntry) {
+    fun openApp(app: AppEntry, fromHomeTile: Boolean = false) {
         if (_launchingPackage.value != null) return
         _expandedTilePackage.value = null
         _openFolderId.value = null
@@ -478,10 +511,56 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             prefsRepo.recordRecentApp(app.packageName)
         }
-        if (app.isBuiltIn && app.builtInId != null) {
+        val animStyle = settings.value.appEntryAnimStyle
+        if (fromHomeTile && animStyle == AppEntryAnimStyle.TILE_SPOTLIGHT) {
+            viewModelScope.launch {
+                _launchingPackage.value = app.packageName
+                _launchPhase.value = LaunchAnimPhase.HIDING_OTHERS
+                delay(240L)
+                _launchPhase.value = LaunchAnimPhase.HIDING_SELECTED
+                delay(225L)
+                if (app.isBuiltIn && app.builtInId != null) {
+                    _activeBuiltInApp.value = app.builtInId
+                    _launchingPackage.value = null
+                    _launchPhase.value = LaunchAnimPhase.IDLE
+                } else {
+                    val launched = appsRepo.launchInstalledApp(app.packageName, animStyle)
+                    if (launched) {
+                        awaitingExternalReturn = true
+                        scheduleExternalLaunchTimeout()
+                    } else {
+                        _launchingPackage.value = null
+                        _launchPhase.value = LaunchAnimPhase.IDLE
+                        _returnTransitionPulse.value += 1
+                        showToast("Não foi possível abrir ${app.label}")
+                    }
+                }
+            }
+        } else if (fromHomeTile && animStyle == AppEntryAnimStyle.DOMINO_CASCADE) {
+            viewModelScope.launch {
+                _launchingPackage.value = app.packageName
+                _launchPhase.value = LaunchAnimPhase.HIDING_SELECTED
+                delay(240L)
+                if (app.isBuiltIn && app.builtInId != null) {
+                    _activeBuiltInApp.value = app.builtInId
+                    _launchingPackage.value = null
+                    _launchPhase.value = LaunchAnimPhase.IDLE
+                } else {
+                    val launched = appsRepo.launchInstalledApp(app.packageName, animStyle)
+                    if (launched) {
+                        awaitingExternalReturn = true
+                        scheduleExternalLaunchTimeout()
+                    } else {
+                        _launchingPackage.value = null
+                        _launchPhase.value = LaunchAnimPhase.IDLE
+                        _returnTransitionPulse.value += 1
+                        showToast("Não foi possível abrir ${app.label}")
+                    }
+                }
+            }
+        } else if (app.isBuiltIn && app.builtInId != null) {
             _activeBuiltInApp.value = app.builtInId
         } else {
-            val animStyle = settings.value.appEntryAnimStyle
             viewModelScope.launch {
                 _launchingPackage.value = app.packageName
                 if (animStyle != AppEntryAnimStyle.NORMAL) {
@@ -490,8 +569,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 val launched = appsRepo.launchInstalledApp(app.packageName, animStyle)
                 if (launched) {
                     awaitingExternalReturn = true
-                    delay(if (animStyle == AppEntryAnimStyle.NORMAL) 120L else 260L)
-                    _launchingPackage.value = null
+                    scheduleExternalLaunchTimeout()
                 } else {
                     _launchingPackage.value = null
                     showToast("Não foi possível abrir ${app.label}")
@@ -510,6 +588,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun closeBuiltInApp() {
         _activeBuiltInApp.value = null
+        _returnTransitionPulse.value += 1
     }
 
     fun openFolder(folderId: String?) {

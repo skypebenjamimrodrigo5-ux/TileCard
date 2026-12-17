@@ -21,6 +21,7 @@ import com.example.model.LauncherIconTheme
 import com.example.model.LauncherSettings
 import com.example.model.PinnedTileConfig
 import com.example.model.TileFolder
+import com.example.model.TileGridLoadAnimStyle
 import com.example.model.TileNotificationAnimStyle
 import com.example.ui.theme.LauncherThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -56,6 +57,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         val FLIP_INTENSITY = floatPreferencesKey("flip_intensity")
         val TILE_NOTIF_ANIM_STYLE = stringPreferencesKey("tile_notif_anim_style")
         val APP_ENTRY_ANIM_STYLE = stringPreferencesKey("app_entry_anim_style")
+        val TILE_LOAD_ANIM_STYLE = stringPreferencesKey("tile_load_anim_style")
         val WEATHER_CITY = stringPreferencesKey("weather_city")
         val WEATHER_LAT = doublePreferencesKey("weather_lat")
         val WEATHER_LON = doublePreferencesKey("weather_lon")
@@ -66,6 +68,7 @@ class LauncherPreferencesRepository(private val context: Context) {
         val CALL_LOG_PIN_MIGRATED = booleanPreferencesKey("call_log_pin_migrated")
         val NOTES_GALLERY_PIN_MIGRATED = booleanPreferencesKey("notes_gallery_pin_migrated")
         val GAMES_PIN_MIGRATED = booleanPreferencesKey("games_pin_migrated")
+        val SPOTLIGHT_ANIM_MIGRATED = booleanPreferencesKey("spotlight_anim_migrated")
         val MANUAL_GAMES_RAW = stringPreferencesKey("manual_games_raw")
         val EXCLUDED_GAMES_RAW = stringPreferencesKey("excluded_games_raw")
         val GAME_STATS_RAW = stringPreferencesKey("game_stats_raw")
@@ -83,7 +86,8 @@ class LauncherPreferencesRepository(private val context: Context) {
         val wallpaperDim = syncPrefs.getFloat("wallpaper_dim", 0.42f)
         val showLabels = syncPrefs.getBoolean("show_tile_labels", true)
         val notifAnimId = syncPrefs.getString("tile_notif_anim_style", TileNotificationAnimStyle.HIDE_AND_REVEAL.id)
-        val entryAnimId = syncPrefs.getString("app_entry_anim_style", AppEntryAnimStyle.TURNSTILE.id)
+        val entryAnimId = syncPrefs.getString("app_entry_anim_style", AppEntryAnimStyle.TILE_SPOTLIGHT.id)
+        val loadAnimId = syncPrefs.getString("tile_load_anim_style", TileGridLoadAnimStyle.CASCADE_3D.id)
         return LauncherSettings(
             hasCompletedOnboarding = onboardingDone,
             themeMode = LauncherThemeMode.entries.firstOrNull { it.id == themeId } ?: LauncherThemeMode.CHARCOAL,
@@ -94,7 +98,9 @@ class LauncherPreferencesRepository(private val context: Context) {
             tileNotifAnimStyle = TileNotificationAnimStyle.entries.firstOrNull { it.id == notifAnimId }
                 ?: TileNotificationAnimStyle.HIDE_AND_REVEAL,
             appEntryAnimStyle = AppEntryAnimStyle.entries.firstOrNull { it.id == entryAnimId }
-                ?: AppEntryAnimStyle.TURNSTILE
+                ?: AppEntryAnimStyle.TILE_SPOTLIGHT,
+            tileLoadAnimStyle = TileGridLoadAnimStyle.entries.firstOrNull { it.id == loadAnimId }
+                ?: TileGridLoadAnimStyle.CASCADE_3D
         )
     }
 
@@ -150,7 +156,8 @@ class LauncherPreferencesRepository(private val context: Context) {
             val callLogMigrated = prefs[Keys.CALL_LOG_PIN_MIGRATED] ?: false
             val notesGalleryMigrated = prefs[Keys.NOTES_GALLERY_PIN_MIGRATED] ?: false
             val gamesMigrated = prefs[Keys.GAMES_PIN_MIGRATED] ?: false
-            if (!musicMigrated || !callLogMigrated || !notesGalleryMigrated || !gamesMigrated) {
+            val spotlightMigrated = prefs[Keys.SPOTLIGHT_ANIM_MIGRATED] ?: false
+            if (!musicMigrated || !callLogMigrated || !notesGalleryMigrated || !gamesMigrated || !spotlightMigrated) {
                 val parsed = parsePinnedTiles(current).toMutableList()
                 if (!musicMigrated && parsed.none { it.packageName == BuiltInAppId.MUSIC.packageId }) {
                     parsed.add(
@@ -190,6 +197,14 @@ class LauncherPreferencesRepository(private val context: Context) {
                     it[Keys.CALL_LOG_PIN_MIGRATED] = true
                     it[Keys.NOTES_GALLERY_PIN_MIGRATED] = true
                     it[Keys.GAMES_PIN_MIGRATED] = true
+                    if (!spotlightMigrated) {
+                        val existingEntry = it[Keys.APP_ENTRY_ANIM_STYLE]
+                        if (existingEntry == null || existingEntry == AppEntryAnimStyle.TURNSTILE.id) {
+                            it[Keys.APP_ENTRY_ANIM_STYLE] = AppEntryAnimStyle.TILE_SPOTLIGHT.id
+                            syncPrefs.edit().putString("app_entry_anim_style", AppEntryAnimStyle.TILE_SPOTLIGHT.id).apply()
+                        }
+                        it[Keys.SPOTLIGHT_ANIM_MIGRATED] = true
+                    }
                 }
             }
             return
@@ -243,6 +258,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             it[Keys.CALL_LOG_PIN_MIGRATED] = true
             it[Keys.NOTES_GALLERY_PIN_MIGRATED] = true
             it[Keys.GAMES_PIN_MIGRATED] = true
+            it[Keys.SPOTLIGHT_ANIM_MIGRATED] = true
         }
     }
 
@@ -332,6 +348,7 @@ class LauncherPreferencesRepository(private val context: Context) {
             prefs[Keys.FLIP_INTENSITY] = next.flipIntensity
             prefs[Keys.TILE_NOTIF_ANIM_STYLE] = next.tileNotifAnimStyle.id
             prefs[Keys.APP_ENTRY_ANIM_STYLE] = next.appEntryAnimStyle.id
+            prefs[Keys.TILE_LOAD_ANIM_STYLE] = next.tileLoadAnimStyle.id
             prefs[Keys.WEATHER_CITY] = next.weatherCityName
             prefs[Keys.WEATHER_LAT] = next.weatherLat
             prefs[Keys.WEATHER_LON] = next.weatherLon
@@ -345,6 +362,7 @@ class LauncherPreferencesRepository(private val context: Context) {
                 .putBoolean("show_tile_labels", next.showTileLabels)
                 .putString("tile_notif_anim_style", next.tileNotifAnimStyle.id)
                 .putString("app_entry_anim_style", next.appEntryAnimStyle.id)
+                .putString("tile_load_anim_style", next.tileLoadAnimStyle.id)
                 .apply()
         }
     }
@@ -375,7 +393,9 @@ class LauncherPreferencesRepository(private val context: Context) {
         tileNotifAnimStyle = TileNotificationAnimStyle.entries.firstOrNull { it.id == prefs[Keys.TILE_NOTIF_ANIM_STYLE] }
             ?: TileNotificationAnimStyle.HIDE_AND_REVEAL,
         appEntryAnimStyle = AppEntryAnimStyle.entries.firstOrNull { it.id == prefs[Keys.APP_ENTRY_ANIM_STYLE] }
-            ?: AppEntryAnimStyle.TURNSTILE,
+            ?: AppEntryAnimStyle.TILE_SPOTLIGHT,
+        tileLoadAnimStyle = TileGridLoadAnimStyle.entries.firstOrNull { it.id == prefs[Keys.TILE_LOAD_ANIM_STYLE] }
+            ?: TileGridLoadAnimStyle.CASCADE_3D,
         weatherCityName = prefs[Keys.WEATHER_CITY] ?: "Igarassu",
         weatherLat = prefs[Keys.WEATHER_LAT] ?: -7.8342,
         weatherLon = prefs[Keys.WEATHER_LON] ?: -34.9061

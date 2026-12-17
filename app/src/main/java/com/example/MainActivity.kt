@@ -64,6 +64,11 @@ class MainActivity : ComponentActivity() {
         viewModel.onHostResumed()
     }
 
+    override fun onPause() {
+        super.onPause()
+        viewModel.onHostPaused()
+    }
+
     private fun openNotificationListenerSettings() {
         runCatching {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

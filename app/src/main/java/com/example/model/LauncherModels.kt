@@ -67,10 +67,24 @@ enum class AppEntryAnimStyle(
     val label: String,
     val subtitle: String
 ) {
-    NORMAL("normal", "Normal", "Transição limpa e direta estilo Android"),
+    TILE_SPOTLIGHT("tile_spotlight", "Destaque em Cascata", "Os outros cartões se escondem, o app fica e depois abre"),
+    DOMINO_CASCADE("domino_cascade", "Cascata Dominó", "Todos os cartões viram em sequência ao abrir e voltar"),
     TURNSTILE("turnstile", "Windows Phone 3D", "Giro lateral em 3D ao entrar e voltar"),
     CARD_ZOOM("card_zoom", "Zoom do Cartão", "O app cresce suavemente a partir do centro"),
-    SLIDE_HORIZONTAL("slide_horiz", "Deslize Lateral", "Entra deslizando horizontalmente da direita")
+    SLIDE_HORIZONTAL("slide_horiz", "Deslize Lateral", "Entra deslizando horizontalmente da direita"),
+    NORMAL("normal", "Normal", "Transição limpa e direta estilo Android")
+}
+
+enum class TileGridLoadAnimStyle(
+    val id: String,
+    val label: String,
+    val subtitle: String
+) {
+    CASCADE_3D("cascade_3d", "Cascata 3D", "Os cartões aparecem girando um após o outro"),
+    WAVE_SLIDE("wave_slide", "Onda Lateral", "Entram deslizando das bordas em sequência"),
+    POP_SPRING("pop_spring", "Pipoca Elástica", "Surgem saltando do centro com efeito elástico"),
+    CURTAIN_DROP("curtain_drop", "Cortina Suave", "Descem suavemente linha por linha ao carregar"),
+    NORMAL("normal", "Normal", "Aparecem todos juntos de forma simples")
 }
 
 data class AppEntry(
@@ -137,7 +151,8 @@ data class LauncherSettings(
     val use24HourClock: Boolean = true,
     val flipIntensity: Float = 1f,
     val tileNotifAnimStyle: TileNotificationAnimStyle = TileNotificationAnimStyle.HIDE_AND_REVEAL,
-    val appEntryAnimStyle: AppEntryAnimStyle = AppEntryAnimStyle.TURNSTILE,
+    val appEntryAnimStyle: AppEntryAnimStyle = AppEntryAnimStyle.TILE_SPOTLIGHT,
+    val tileLoadAnimStyle: TileGridLoadAnimStyle = TileGridLoadAnimStyle.CASCADE_3D,
     val weatherCityName: String = "Igarassu",
     val weatherLat: Double = -7.8342,
     val weatherLon: Double = -34.9061

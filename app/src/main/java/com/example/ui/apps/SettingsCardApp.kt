@@ -66,6 +66,7 @@ import com.example.model.AppEntryAnimStyle
 import com.example.model.LauncherBackgroundMode
 import com.example.model.LauncherIconTheme
 import com.example.model.LauncherSettings
+import com.example.model.TileGridLoadAnimStyle
 import com.example.model.TileNotificationAnimStyle
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LauncherFontStyle
@@ -755,6 +756,48 @@ private fun LiveTilesBehaviorCard(
                         )
                         Text(
                             text = entryOpt.subtitle,
+                            fontSize = 11.sp,
+                            color = if (selected) SettingsIndigoEnd.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.78f)
+                        )
+                    }
+                    if (selected) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SettingsIndigoEnd)
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = "animação ao carregar a tela inicial",
+            fontFamily = LocalLauncherAccentFont.current,
+            fontSize = 16.sp,
+            color = Color.White
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TileGridLoadAnimStyle.entries.forEach { loadOpt ->
+                val selected = settings.tileLoadAnimStyle == loadOpt
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) Color.White else Color.White.copy(alpha = 0.14f))
+                        .clickable { onUpdate { it.copy(tileLoadAnimStyle = loadOpt) } }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("load_anim_option_${loadOpt.id}"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = loadOpt.label,
+                            fontFamily = SpaceGroteskFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = if (selected) SettingsIndigoEnd else Color.White
+                        )
+                        Text(
+                            text = loadOpt.subtitle,
                             fontSize = 11.sp,
                             color = if (selected) SettingsIndigoEnd.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.78f)
                         )
